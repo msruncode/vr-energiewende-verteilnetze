@@ -1,46 +1,32 @@
 import { t } from '../i18n.js';
 
-function drawHouse24hChart(canvas, series, currentHour) {
-  if (!canvas || !series || series.length === 0) return;
-  const ctx = canvas.getContext('2d');
-  const w = canvas.width;
-  const h = canvas.height;
-  ctx.clearRect(0, 0, w, h);
-  ctx.fillStyle = '#0b1220';
-  ctx.fillRect(0, 0, w, h);
-
+function renderHouse24hSvg(series, currentHour) {
+  if (!series || series.length === 0) return '';
+  const w = 276;
+  const h = 76;
   const maxVal = Math.max(12, ...series.flatMap((p) => [p.pv_kw || 0, p.hp_kw || 0, p.ev_kw || 0]));
-  const plot = (key, color) => {
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    series.forEach((pt, i) => {
-      const x = 22 + (i / 23) * (w - 30);
-      const y = h - 12 - (Math.max(0, pt[key] || 0) / maxVal) * (h - 20);
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.stroke();
-  };
-  plot('pv_kw', '#facc15');
-  plot('hp_kw', '#f97316');
-  plot('ev_kw', '#38bdf8');
-
-  const cx = 22 + (currentHour / 23) * (w - 30);
-  ctx.strokeStyle = 'rgba(248,250,252,0.45)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(cx, 4);
-  ctx.lineTo(cx, h - 12);
-  ctx.stroke();
-
-  ctx.fillStyle = '#94a3b8';
-  ctx.font = '9px system-ui, sans-serif';
-  ctx.fillText('PV', 26, 11);
-  ctx.fillStyle = '#f97316';
-  ctx.fillText('WP', 46, 11);
-  ctx.fillStyle = '#38bdf8';
-  ctx.fillText('EV', 68, 11);
+  const pathOf = (key) => series.map((pt, i) => {
+    const x = 18 + (i / 23) * (w - 24);
+    const y = h - 12 - (Math.max(0, pt[key] || 0) / maxVal) * (h - 20);
+    return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(' ');
+  const cx = (18 + (currentHour / 23) * (w - 24)).toFixed(1);
+  return `
+    <svg class="chart-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="Object 24h profile">
+      <rect width="${w}" height="${h}" rx="6" fill="#0b1220"/>
+      <line x1="18" y1="${h - 12}" x2="${w - 6}" y2="${h - 12}" stroke="rgba(148,163,184,0.28)" stroke-width="1"/>
+      <path d="${pathOf('pv_kw')}" fill="none" stroke="#facc15" stroke-width="2" stroke-linejoin="round"/>
+      <path d="${pathOf('hp_kw')}" fill="none" stroke="#f97316" stroke-width="2" stroke-linejoin="round"/>
+      <path d="${pathOf('ev_kw')}" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linejoin="round"/>
+      <line x1="${cx}" y1="4" x2="${cx}" y2="${h - 12}" stroke="rgba(248,250,252,0.55)" stroke-width="1.2"/>
+      <text x="20" y="11" fill="#facc15" font-size="9" font-family="system-ui">PV</text>
+      <text x="38" y="11" fill="#f97316" font-size="9" font-family="system-ui">WP</text>
+      <text x="58" y="11" fill="#38bdf8" font-size="9" font-family="system-ui">EV</text>
+      <text x="18" y="${h - 2}" fill="#94a3b8" font-size="8.5" font-family="system-ui">0h</text>
+      <text x="${w / 2 - 4}" y="${h - 2}" fill="#94a3b8" font-size="8.5" font-family="system-ui">12h</text>
+      <text x="${w - 22}" y="${h - 2}" fill="#94a3b8" font-size="8.5" font-family="system-ui">23h</text>
+    </svg>
+  `;
 }
 
 /**
@@ -118,13 +104,9 @@ export function renderInspector(container, { state, sim, selected, lang, onPatch
       lbl.style.marginTop = '4px';
       lbl.textContent = t(lang, 'houseChartTitle');
       container.appendChild(lbl);
-      const hc = document.createElement('canvas');
-      hc.className = 'chart-canvas';
-      hc.width = 276;
-      hc.height = 76;
-      hc.style.height = '76px';
-      container.appendChild(hc);
-      drawHouse24hChart(hc, hSeries, state.hour ?? 18);
+      const wrap = document.createElement('div');
+      wrap.innerHTML = renderHouse24hSvg(hSeries, state.hour ?? 18);
+      container.appendChild(wrap);
     }
   } else if (selected.targetType === 'trafo') {
     const tr = state.trafo;

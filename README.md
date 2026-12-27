@@ -13,15 +13,17 @@
 
 ## Visual Showcase
 
+![Cyberpunk-2077-Dusk-Ansicht mit Neon-Skyline, Fernsehturm, volumetrischen Laternenkegeln und CSS2D-Messschildern](docs/media/showcase_cyber_dusk.png)
+
 | Architektur-Straßenzug (1:1-Perspektive, Sommer) | Bodenradar / X-Ray-Modus (Winter 18:00, `L1` Überlast 111 %) |
 | :---: | :---: |
 | ![Straßenansicht mit 6 detaillierten deutschen Gebäudetypen](docs/media/showcase_street_architecture.png) | ![Bodenradar mit transparentem Straßenaufbau und roter Warnung auf L1](docs/media/showcase_ground_radar.png) |
 
-| Überblick aller 6 Gebäude, Windräder & Objekt-24h-Kurve | Begehbares Eco-Musterhaus (`H1`: Speicher, HAK & Pufferspeicher) |
+| Überblick aller 6 Gebäude, 110-kV-Masten, Windräder & SVG-Charts | Begehbares Eco-Musterhaus (`H1`: Speicher, HAK & Pufferspeicher) |
 | :---: | :---: |
 | ![Überblick aller 6 architektonischen Gebäudetypen im Verteilnetz](docs/media/showcase_neighborhood.png) | ![Innenansicht des begehbaren Eco-Musterhauses mit Speicher und HAK](docs/media/showcase_walkin_eco_house.png) |
 
-*Echtzeit-WebGL2-Rendering mit `512×512` prozeduralen PBR-Texturen (`map`/`bumpMap`/`roughnessMap`), `MeshPhysicalMaterial` Clearcoat-Glas/-Autolack/-Solarmodulen, dynamischer `Sky`-IBL, Windkraftanlagen, mehrästigen Bäumen und Desktop-Post-Processing (`EffectComposer`: MSAA → `GTAOPass` Kontakt-AO → selektiver HDR-`UnrealBloomPass` → `ACES Filmic`). Im Meta-Quest-3-WebXR-Modus automatisch umgangen für 72–90 FPS.*
+*Pure-Math `THREE.DataTexture`-PBR-Engine (`map` + echte Tangentenraum-`normalMap` + `roughnessMap`), 100 % unabhängig von `HTMLCanvasElement` (Firefox-sicher!), `CSS2D`-Smart-Grid-Displays mit Inline-SVG-Tachos, 360°-Cyberpunk-2077-Skyline (`InstancedMesh`), animierte Tiere (Vögel, Katze, Hund, Schmetterlinge), analoge Street-Props und Meta-Quest-3-WebXR-Optimierung (`setFoveation(0.5)`, `setFramebufferScaleFactor(1.25)`).*
 
 ---
 

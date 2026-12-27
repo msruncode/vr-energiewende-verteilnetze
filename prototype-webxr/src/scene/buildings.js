@@ -382,11 +382,11 @@ export function buildArchitecturalHouse({ cfg, texLib, carFactory, interactables
 
   const darkTrimMat = new THREE.MeshStandardMaterial({ color: 0x262d38, roughness: 0.5, metalness: 0.4 });
   const woodTex = texLib.getWoodCladding(0xa06e3f, 1.5, 2);
-  const woodMat = new THREE.MeshStandardMaterial({ map: woodTex.map, bumpMap: woodTex.bumpMap, bumpScale: 0.04, roughness: 0.72 });
+  const woodMat = new THREE.MeshStandardMaterial({ map: woodTex.map, normalMap: woodTex.normalMap, roughness: 0.72 });
 
   // Interlocking paver driveway & entrance walkway
   const pave = texLib.getPaving(3, 2);
-  const paveMat = new THREE.MeshStandardMaterial({ map: pave.map, bumpMap: pave.bumpMap, bumpScale: 0.03, roughness: 0.88 });
+  const paveMat = new THREE.MeshStandardMaterial({ map: pave.map, normalMap: pave.normalMap, roughness: 0.88 });
   const driveway = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.06, cfg.d + 2.5), paveMat);
   driveway.position.set(-cfg.w / 2 - 1.9, 0.03, -cfg.side * 0.4);
   driveway.receiveShadow = true;
@@ -403,9 +403,9 @@ export function buildArchitecturalHouse({ cfg, texLib, carFactory, interactables
   if (cfg.id === 'house_1') {
     // === HOUSE 1: Modern Eco Showhome (EFH, WALK-IN!) ===
     const plaster = texLib.getPlaster(0xf4f1eb, 10, 2, 2);
-    const wallMat = new THREE.MeshStandardMaterial({ map: plaster.map, bumpMap: plaster.bumpMap, bumpScale: 0.03, roughnessMap: plaster.roughnessMap, roughness: 0.92 });
+    const wallMat = new THREE.MeshStandardMaterial({ map: plaster.map, normalMap: plaster.normalMap, roughnessMap: plaster.roughnessMap, roughness: 0.92 });
     const anthRoof = texLib.getRoofTiles(0x2f3643, 5, 3.5);
-    const roofMat = new THREE.MeshStandardMaterial({ map: anthRoof.map, bumpMap: anthRoof.bumpMap, bumpScale: 0.07, roughnessMap: anthRoof.roughnessMap, roughness: 0.78 });
+    const roofMat = new THREE.MeshStandardMaterial({ map: anthRoof.map, normalMap: anthRoof.normalMap, roughnessMap: anthRoof.roughnessMap, roughness: 0.78 });
 
     wallH = 4.6;
     const w = cfg.w;
@@ -562,7 +562,7 @@ export function buildArchitecturalHouse({ cfg, texLib, carFactory, interactables
   } else if (cfg.id === 'house_2') {
     // === HOUSE 2: 3-Storey Modern Apartment Building (MFH) ===
     const plaster = texLib.getPlaster(0xe8e0d3, 10, 3, 3);
-    const wallMat = new THREE.MeshStandardMaterial({ map: plaster.map, bumpMap: plaster.bumpMap, bumpScale: 0.028, roughnessMap: plaster.roughnessMap, roughness: 0.9 });
+    const wallMat = new THREE.MeshStandardMaterial({ map: plaster.map, normalMap: plaster.normalMap, roughnessMap: plaster.roughnessMap, roughness: 0.9 });
     wallH = 8.4;
     const w = cfg.w;
     const d = cfg.d;
@@ -643,10 +643,10 @@ export function buildArchitecturalHouse({ cfg, texLib, carFactory, interactables
     // === HOUSE 3: Classic German Semi-Detached (Doppelhaus) with Dormers ===
     const pLeft = texLib.getPlaster(0xfaf5e8, 9, 2, 2);
     const pRight = texLib.getPlaster(0xe3ddd0, 10, 2, 2);
-    const matL = new THREE.MeshStandardMaterial({ map: pLeft.map, bumpMap: pLeft.bumpMap, bumpScale: 0.028, roughnessMap: pLeft.roughnessMap, roughness: 0.9 });
-    const matR = new THREE.MeshStandardMaterial({ map: pRight.map, bumpMap: pRight.bumpMap, bumpScale: 0.028, roughnessMap: pRight.roughnessMap, roughness: 0.9 });
+    const matL = new THREE.MeshStandardMaterial({ map: pLeft.map, normalMap: pLeft.normalMap, roughnessMap: pLeft.roughnessMap, roughness: 0.9 });
+    const matR = new THREE.MeshStandardMaterial({ map: pRight.map, normalMap: pRight.normalMap, roughnessMap: pRight.roughnessMap, roughness: 0.9 });
     const terraRoof = texLib.getRoofTiles(0xa44a2a, 5, 3.5);
-    const roofMat = new THREE.MeshStandardMaterial({ map: terraRoof.map, bumpMap: terraRoof.bumpMap, bumpScale: 0.08, roughnessMap: terraRoof.roughnessMap, roughness: 0.75 });
+    const roofMat = new THREE.MeshStandardMaterial({ map: terraRoof.map, normalMap: terraRoof.normalMap, roughnessMap: terraRoof.roughnessMap, roughness: 0.75 });
 
     wallH = 4.9;
     const w = cfg.w;
@@ -709,9 +709,9 @@ export function buildArchitecturalHouse({ cfg, texLib, carFactory, interactables
   } else if (cfg.id === 'house_4') {
     // === HOUSE 4: Rhineland Clinker Brick Classic (Altbau) ===
     const brick = texLib.getBrick(0x8e4031, 0xc9c1b2, 2.6, 2.6);
-    const wallMat = new THREE.MeshStandardMaterial({ map: brick.map, bumpMap: brick.bumpMap, bumpScale: 0.085, roughnessMap: brick.roughnessMap, roughness: 0.92 });
+    const wallMat = new THREE.MeshStandardMaterial({ map: brick.map, normalMap: brick.normalMap, normalScale: new THREE.Vector2(1.4, 1.4), roughnessMap: brick.roughnessMap, roughness: 0.92 });
     const slate = texLib.getRoofTiles(0x28303c, 5, 3.5);
-    const roofMat = new THREE.MeshStandardMaterial({ map: slate.map, bumpMap: slate.bumpMap, bumpScale: 0.07, roughnessMap: slate.roughnessMap, roughness: 0.68 });
+    const roofMat = new THREE.MeshStandardMaterial({ map: slate.map, normalMap: slate.normalMap, roughnessMap: slate.roughnessMap, roughness: 0.68 });
     const stoneMat = new THREE.MeshStandardMaterial({ color: 0xd8d0c3, roughness: 0.8 });
 
     wallH = 5.6;
@@ -771,8 +771,8 @@ export function buildArchitecturalHouse({ cfg, texLib, carFactory, interactables
     // === HOUSE 5: Modern Bauhaus Monopitch (Pultdach) + Timber Carport ===
     const white = texLib.getPlaster(0xf4f4f5, 7, 2, 2);
     const grey = texLib.getPlaster(0xbec5cf, 8, 2, 2);
-    const wMat = new THREE.MeshStandardMaterial({ map: white.map, bumpMap: white.bumpMap, bumpScale: 0.02, roughnessMap: white.roughnessMap, roughness: 0.85 });
-    const gMat = new THREE.MeshStandardMaterial({ map: grey.map, bumpMap: grey.bumpMap, bumpScale: 0.02, roughnessMap: grey.roughnessMap, roughness: 0.88 });
+    const wMat = new THREE.MeshStandardMaterial({ map: white.map, normalMap: white.normalMap, roughnessMap: white.roughnessMap, roughness: 0.85 });
+    const gMat = new THREE.MeshStandardMaterial({ map: grey.map, normalMap: grey.normalMap, roughnessMap: grey.roughnessMap, roughness: 0.88 });
     const zincRoof = texLib.getRoofTiles(0x3a4351, 4, 2);
     const roofMat = new THREE.MeshStandardMaterial({ map: zincRoof.map, roughness: 0.45, metalness: 0.42 });
 
@@ -836,10 +836,10 @@ export function buildArchitecturalHouse({ cfg, texLib, carFactory, interactables
     // === HOUSE 6: Mixed-Use Corner Building with Café Awning & Bistro Tables ===
     const ochre = texLib.getPlaster(0xd99b66, 11, 2, 2);
     const groundP = texLib.getPlaster(0xded8cc, 9, 2, 1);
-    const wMat = new THREE.MeshStandardMaterial({ map: ochre.map, bumpMap: ochre.bumpMap, bumpScale: 0.035, roughnessMap: ochre.roughnessMap, roughness: 0.9 });
+    const wMat = new THREE.MeshStandardMaterial({ map: ochre.map, normalMap: ochre.normalMap, roughnessMap: ochre.roughnessMap, roughness: 0.9 });
     const gMat = new THREE.MeshStandardMaterial({ map: groundP.map, roughness: 0.88 });
     const redRoof = texLib.getRoofTiles(0x8e3b2e, 5, 3.5);
-    const roofMat = new THREE.MeshStandardMaterial({ map: redRoof.map, bumpMap: redRoof.bumpMap, bumpScale: 0.075, roughnessMap: redRoof.roughnessMap, roughness: 0.74 });
+    const roofMat = new THREE.MeshStandardMaterial({ map: redRoof.map, normalMap: redRoof.normalMap, roughnessMap: redRoof.roughnessMap, roughness: 0.74 });
 
     wallH = 6.9;
     const w = cfg.w;

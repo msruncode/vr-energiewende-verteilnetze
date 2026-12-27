@@ -1,62 +1,35 @@
 import { t } from '../i18n.js';
 import { renderInspector } from './inspector.js';
 
-function draw24hChart(canvas, sim, currentHour) {
-  if (!canvas || !sim) return;
-  const ctx = canvas.getContext('2d');
-  const w = canvas.width;
-  const h = canvas.height;
-  ctx.clearRect(0, 0, w, h);
-
-  ctx.fillStyle = '#0b1220';
-  ctx.fillRect(0, 0, w, h);
-
-  // Horizontal threshold lines (80% warning, 100% limit)
-  for (const [pct, col] of [[80, 'rgba(245,158,11,0.45)'], [100, 'rgba(239,68,68,0.55)']]) {
-    const y = h - 14 - (pct / 120) * (h - 24);
-    ctx.strokeStyle = col;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(24, y);
-    ctx.lineTo(w - 8, y);
-    ctx.stroke();
-    ctx.fillStyle = col;
-    ctx.font = '10px system-ui, sans-serif';
-    ctx.fillText(`${pct}%`, 2, y + 3);
-  }
-
+function render24hSvg(sim, currentHour) {
+  if (!sim || !sim.timeseries_24h) return '';
+  const w = 290;
+  const h = 112;
   const ser = sim.timeseries_24h;
-  const plot = (key, color, width = 2) => {
-    ctx.strokeStyle = color;
-    ctx.lineWidth = width;
-    ctx.beginPath();
-    ser.forEach((pt, i) => {
-      const x = 26 + (i / 23) * (w - 36);
-      const y = h - 14 - Math.min(120, Math.max(0, pt[key])) / 120 * (h - 24);
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.stroke();
-  };
-
-  plot('max_line_load_pct', '#38bdf8', 2.2);
-  plot('trafo_load_pct', '#22c55e', 1.8);
-
-  // Active hour cursor
-  const cx = 26 + (currentHour / 23) * (w - 36);
-  ctx.strokeStyle = 'rgba(248,250,252,0.55)';
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  ctx.moveTo(cx, 6);
-  ctx.lineTo(cx, h - 14);
-  ctx.stroke();
-
-  ctx.fillStyle = '#94a3b8';
-  ctx.font = '9.5px system-ui, sans-serif';
-  [0, 6, 12, 18, 23].forEach((hr) => {
-    const lx = 26 + (hr / 23) * (w - 36);
-    ctx.fillText(`${hr}h`, lx - 6, h - 2);
-  });
+  const yOf = (pct) => h - 14 - (Math.min(120, Math.max(0, pct)) / 120) * (h - 24);
+  const pathOf = (key) => ser.map((pt, i) => {
+    const x = 26 + (i / 23) * (w - 36);
+    const y = yOf(pt[key]);
+    return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(' ');
+  const cx = (26 + (currentHour / 23) * (w - 36)).toFixed(1);
+  const y80 = yOf(80).toFixed(1);
+  const y100 = yOf(100).toFixed(1);
+  return `
+    <svg class="chart-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="24h grid load chart">
+      <rect width="${w}" height="${h}" rx="7" fill="#0b1220"/>
+      <line x1="24" y1="${y80}" x2="${w - 8}" y2="${y80}" stroke="rgba(245,158,11,0.5)" stroke-width="1" stroke-dasharray="3,2"/>
+      <line x1="24" y1="${y100}" x2="${w - 8}" y2="${y100}" stroke="rgba(239,68,68,0.6)" stroke-width="1" stroke-dasharray="3,2"/>
+      <text x="2" y="${Number(y80) + 3}" fill="#f59e0b" font-size="8.5" font-family="system-ui">80%</text>
+      <text x="0" y="${Number(y100) + 3}" fill="#ef4444" font-size="8.5" font-family="system-ui">100%</text>
+      <path d="${pathOf('max_line_load_pct')}" fill="none" stroke="#38bdf8" stroke-width="2.2" stroke-linejoin="round"/>
+      <path d="${pathOf('trafo_load_pct')}" fill="none" stroke="#22c55e" stroke-width="1.8" stroke-linejoin="round"/>
+      <line x1="${cx}" y1="6" x2="${cx}" y2="${h - 14}" stroke="rgba(248,250,252,0.6)" stroke-width="1.2"/>
+      <text x="26" y="12" fill="#38bdf8" font-size="8.5" font-family="system-ui">— Max. Leitung</text>
+      <text x="102" y="12" fill="#22c55e" font-size="8.5" font-family="system-ui">— Trafo</text>
+      ${[0, 6, 12, 18, 23].map((hr) => `<text x="${(26 + (hr / 23) * (w - 36) - 6).toFixed(1)}" y="${h - 2}" fill="#94a3b8" font-size="9" font-family="system-ui">${hr}h</text>`).join('')}
+    </svg>
+  `;
 }
 
 export class DesktopHud {
@@ -234,7 +207,7 @@ export class DesktopHud {
 
       <section class="section">
         <h2 class="section-title">${t(lang, 'secChart')}</h2>
-        <canvas class="chart-canvas" id="chart-24h" width="290" height="112"></canvas>
+        <div id="chart-24h-wrap">${render24hSvg(sim, state?.hour ?? 18)}</div>
       </section>
 
       <section class="section">
@@ -288,8 +261,6 @@ export class DesktopHud {
       });
     }
 
-    draw24hChart(this.rightPanel.querySelector('#chart-24h'), sim, state?.hour ?? 18);
-
     const econGrid = this.rightPanel.querySelector('#econ-grid');
     if (sim?.weekly_balance && sim?.economics) {
       const wk = sim.weekly_balance;
@@ -328,10 +299,11 @@ export class DesktopHud {
     const hr = state?.hour ?? 18;
     const dayType = state?.day_type ?? 'winter_workday';
     this.timelineBar.innerHTML = `
-      <div class="grid-3" style="min-width:290px">
+      <div style="display:flex;gap:5px;flex-wrap:wrap">
         <button type="button" class="btn btn-sm ${dayType === 'winter_workday' ? 'btn-active' : ''}" data-day="winter_workday">${t(lang, 'dayWinter')}</button>
         <button type="button" class="btn btn-sm ${dayType === 'summer_sunday' ? 'btn-active' : ''}" data-day="summer_sunday">${t(lang, 'daySummer')}</button>
         <button type="button" class="btn btn-sm ${dayType === 'transition_workday' ? 'btn-active' : ''}" data-day="transition_workday">${t(lang, 'dayTransition')}</button>
+        <button type="button" class="btn btn-sm ${hr === 20 ? 'btn-active' : ''}" id="btn-cyber-dusk">Cyber-Dusk (20:00)</button>
       </div>
       <button type="button" class="btn btn-sm btn-primary" id="btn-play">${playing ? t(lang, 'pause') : t(lang, 'play')}</button>
       <div class="timeline-slider-wrap">
@@ -342,6 +314,9 @@ export class DesktopHud {
 
     this.timelineBar.querySelectorAll('[data-day]').forEach((b) => {
       b.addEventListener('click', () => this.callbacks.onTime(hr, b.dataset.day));
+    });
+    this.timelineBar.querySelector('#btn-cyber-dusk').addEventListener('click', () => {
+      this.callbacks.onTime(20, 'transition_workday');
     });
     this.timelineBar.querySelector('#btn-play').addEventListener('click', () => this.callbacks.onTogglePlay());
     const slider = this.timelineBar.querySelector('#hour-slider');

@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
+import { buildCyberHorizon } from './horizon.js';
+import { buildWildlifeAndDetails } from './wildlifeAndDetails.js';
 import { TextureLibrary } from './textures.js';
 import { buildArchitecturalHouse } from './buildings.js';
 
@@ -99,32 +101,38 @@ export class GridScene {
     const asphalt = this.texLib.getAsphalt(14, 1.4);
     this.roadMat = new THREE.MeshStandardMaterial({
       map: asphalt.map,
+      normalMap: asphalt.normalMap,
+      normalScale: new THREE.Vector2(0.85, 0.85),
       roughnessMap: asphalt.roughnessMap,
-      roughness: 0.9,
-      metalness: 0.06,
-      transparent: true,
+      roughness: 1.0,
+      metalness: 0.12,
+      transparent: false,
       opacity: 1.0,
+      depthWrite: true,
     });
     const paving = this.texLib.getPaving(18, 1.2);
     this.sidewalkMat = new THREE.MeshStandardMaterial({
       map: paving.map,
-      bumpMap: paving.bumpMap,
-      bumpScale: 0.035,
-      roughness: 0.9,
-      transparent: true,
+      normalMap: paving.normalMap,
+      normalScale: new THREE.Vector2(0.9, 0.9),
+      roughness: 0.88,
+      transparent: false,
       opacity: 1.0,
+      depthWrite: true,
     });
     this.grassMat = new THREE.MeshStandardMaterial({
       map: this.texLib.getGrass(22, 14),
-      roughness: 0.96,
-      transparent: true,
+      roughness: 0.95,
+      transparent: false,
       opacity: 1.0,
+      depthWrite: true,
     });
     this.curbMat = new THREE.MeshStandardMaterial({
       color: 0xa1a7b3,
       roughness: 0.85,
-      transparent: true,
+      transparent: false,
       opacity: 1.0,
+      depthWrite: true,
     });
     this.trenchWallMat = new THREE.MeshStandardMaterial({
       color: 0x3b2f26,
@@ -143,9 +151,15 @@ export class GridScene {
     ];
 
     this._buildPhysicalSkyAndLights();
-    this._buildCloudsAndWindTurbines();
+    this.horizon = buildCyberHorizon(this.scene, this.texLib.getCloudTexture());
+    this.wildlife = buildWildlifeAndDetails(this.root);
+    this.lampCones = [];
+    this.lastDayPhase = 0.8;
+    this.lastNightFactor = 0.0;
+    this.lastTrafoLoad = 40;
     this._buildGroundAndRoad();
     this._buildUndergroundUtilities();
+    this.undergroundGroup.visible = false; // Bugfix: never bleed through when Ground Radar is OFF!
     this._buildSubstationAndCabinet();
     this._buildPublicCharger();
     this._buildHouses();
@@ -240,13 +254,15 @@ export class GridScene {
     u['sunPosition'].value.copy(this.sunVec);
 
     const golden = Math.max(0, 1 - Math.abs(dayPhase - 0.24) * 3.0);
-    const topCol = new THREE.Color(0x0c1a36).lerp(
-      new THREE.Color(isSummer ? 0x1d5fb8 : 0x3b6fa8),
-      Math.pow(dayPhase, 0.55)
-    );
-    const horCol = new THREE.Color(0x1f3154)
-      .lerp(new THREE.Color(isSummer ? 0xbfe2fd : 0xbdd5eb), Math.pow(dayPhase, 0.55))
-      .lerp(new THREE.Color(0xf6b582), golden * 0.42);
+    const isCyberDusk = hour >= 19 && hour <= 21;
+    const topCol = isCyberDusk
+      ? new THREE.Color(0x131138)
+      : new THREE.Color(0x0c1a36).lerp(new THREE.Color(isSummer ? 0x1d5fb8 : 0x3b6fa8), Math.pow(dayPhase, 0.55));
+    const horCol = isCyberDusk
+      ? new THREE.Color(0x8e3b68).lerp(new THREE.Color(0xe6844b), 0.35)
+      : new THREE.Color(0x1f3154)
+        .lerp(new THREE.Color(isSummer ? 0xbfe2fd : 0xbdd5eb), Math.pow(dayPhase, 0.55))
+        .lerp(new THREE.Color(0xf6b582), golden * 0.42);
     this.skyUniforms.topColor.value.copy(topCol);
     this.skyUniforms.horizonColor.value.copy(horCol);
 
@@ -261,26 +277,32 @@ export class GridScene {
 
     const fogCol = horCol.clone();
     this.scene.fog.color.copy(fogCol);
-    this.scene.fog.density = 0.0036;
+    this.scene.fog.density = isCyberDusk ? 0.0052 : 0.0036;
 
     this.sunLight.position.copy(this.sunVec).multiplyScalar(42);
-    this.sunLight.intensity = 0.52 + dayPhase * (isSummer ? 1.85 : 1.25);
-    this.sunLight.color.set(golden > 0.35 ? 0xffd7aa : 0xfff8eb);
-    this.hemiLight.intensity = 0.58 + dayPhase * 0.42;
-    this.fillLight.intensity = 0.65;
+    this.sunLight.intensity = isCyberDusk ? 0.68 : 0.52 + dayPhase * (isSummer ? 1.85 : 1.25);
+    this.sunLight.color.set(isCyberDusk ? 0xff9a76 : golden > 0.35 ? 0xffd7aa : 0xfff8eb);
+    this.hemiLight.intensity = isCyberDusk ? 0.68 : 0.58 + dayPhase * 0.42;
+    this.fillLight.color.set(isCyberDusk ? 0x67e8f9 : 0x93c5fd);
+    this.fillLight.intensity = isCyberDusk ? 0.72 : 0.65;
 
-    const nightFactor = dayPhase < 0.28 ? Math.min(1, (0.28 - dayPhase) / 0.28) : 0;
+    const nightFactor = isCyberDusk ? 1.0 : dayPhase < 0.28 ? Math.min(1, (0.28 - dayPhase) / 0.28) : 0;
+    this.lastDayPhase = dayPhase;
+    this.lastNightFactor = nightFactor;
     for (const lamp of this.lamps) {
-      lamp.color.setRGB(1.8 * nightFactor + 0.6, 1.45 * nightFactor + 0.55, 0.7 * nightFactor + 0.4);
+      lamp.color.setRGB(1.85 * nightFactor + 0.55, 1.48 * nightFactor + 0.5, 0.72 * nightFactor + 0.38);
+    }
+    for (const cone of this.lampCones) {
+      cone.visible = nightFactor > 0.15;
+      if (cone.material.uniforms?.uOpacity) {
+        cone.material.uniforms.uOpacity.value = nightFactor * 0.22;
+      }
     }
     for (const pl of this.porchLights) {
       pl.emissiveIntensity = 0.2 + nightFactor * 1.7;
     }
     for (const gm of this.glassMats) {
       gm.emissiveIntensity = nightFactor * 1.15;
-    }
-    for (const c of this.clouds) {
-      c.material.opacity = 0.16 + dayPhase * 0.46;
     }
   }
 
@@ -489,7 +511,7 @@ export class GridScene {
     this.root.add(this.trafoGroup);
 
     const plaster = this.texLib.getPlaster(0xd8dde3, 9, 2, 1.5);
-    const wallMat = new THREE.MeshStandardMaterial({ map: plaster.map, bumpMap: plaster.bumpMap, bumpScale: 0.035, roughnessMap: plaster.roughnessMap, roughness: 0.85 });
+    const wallMat = new THREE.MeshStandardMaterial({ map: plaster.map, normalMap: plaster.normalMap, normalScale: new THREE.Vector2(0.7, 0.7), roughnessMap: plaster.roughnessMap, roughness: 0.88 });
     const floorMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.88 });
     const roofMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.55, metalness: 0.35 });
     const doorMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.4, metalness: 0.62 });
@@ -670,7 +692,7 @@ export class GridScene {
     const pav = this.texLib.getPaving(4, 3);
     const pad = new THREE.Mesh(
       new THREE.BoxGeometry(6.6, 0.14, 4.8),
-      new THREE.MeshStandardMaterial({ map: pav.map, bumpMap: pav.bumpMap, bumpScale: 0.03, roughness: 0.88 })
+      new THREE.MeshStandardMaterial({ map: pav.map, normalMap: pav.normalMap, roughness: 0.88 })
     );
     pad.position.y = 0.07;
     pad.receiveShadow = true;
@@ -926,6 +948,41 @@ export class GridScene {
       bulb.position.set(lx, 5.07, 2.62);
       this.root.add(bulb);
       this.lamps.push(bulbMat);
+
+      // Smooth vertically fading volumetric streetlight cone (cinematic Cyberpunk haze)
+      const cone = new THREE.Mesh(
+        new THREE.ConeGeometry(2.35, 5.05, 24, 1, true),
+        new THREE.ShaderMaterial({
+          transparent: true,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          uniforms: {
+            uColor: { value: new THREE.Color(0xfde68a) },
+            uOpacity: { value: 0.0 },
+          },
+          vertexShader: `
+            varying vec2 vUv;
+            void main() {
+              vUv = uv;
+              gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            }
+          `,
+          fragmentShader: `
+            uniform vec3 uColor;
+            uniform float uOpacity;
+            varying vec2 vUv;
+            void main() {
+              float alpha = pow(vUv.y, 1.9) * (1.0 - smoothstep(0.92, 1.0, vUv.y)) * uOpacity;
+              gl_FragColor = vec4(uColor, alpha);
+            }
+          `,
+        })
+      );
+      cone.position.set(lx, 2.55, 2.62);
+      cone.visible = false;
+      this.root.add(cone);
+      this.lampCones.push(cone);
     }
   }
 
@@ -947,12 +1004,16 @@ export class GridScene {
 
   setRadarMode(enabled) {
     this.radarEnabled = Boolean(enabled);
+    this.undergroundGroup.visible = this.radarEnabled;
     const op = this.radarEnabled ? [0.22, 0.26, 0.34, 0.32] : [1.0, 1.0, 1.0, 1.0];
     const dw = !this.radarEnabled;
-    this.roadMat.opacity = op[0]; this.roadMat.depthWrite = dw;
-    this.sidewalkMat.opacity = op[1]; this.sidewalkMat.depthWrite = dw;
-    this.grassMat.opacity = op[2]; this.grassMat.depthWrite = dw;
-    this.curbMat.opacity = op[3]; this.curbMat.depthWrite = dw;
+    const mats = [this.roadMat, this.sidewalkMat, this.grassMat, this.curbMat];
+    mats.forEach((m, i) => {
+      m.transparent = this.radarEnabled;
+      m.opacity = op[i];
+      m.depthWrite = dw;
+      m.needsUpdate = true;
+    });
   }
 
   setSelected(targetType, targetId) {
@@ -1000,6 +1061,7 @@ export class GridScene {
     }
 
     this._updateSkyAndIbl(Number(state.hour ?? 14), state.day_type);
+    this.lastTrafoLoad = snap.trafo?.load_pct ?? 40;
 
     this.rontLed.material.color.set(state.trafo.ront_enabled ? new THREE.Color(0.2, 1.1, 1.65) : new THREE.Color(0x475569));
     this.warnBeacons[0].status = snap.trafo.status;
@@ -1110,9 +1172,8 @@ export class GridScene {
     for (const tc of this.treeCrowns) {
       tc.mesh.rotation.z = Math.sin(this.timeSec * 0.75 + tc.phase) * 0.014;
     }
-    for (const c of this.clouds) {
-      c.position.x = c.userData.baseX + Math.sin(this.timeSec * 0.03) * 4;
-    }
+    this.horizon?.update(dt, this.timeSec, this.lastDayPhase, this.lastNightFactor);
+    this.wildlife?.update(dt, this.timeSec, this.lastDayPhase, this.lastNightFactor, this.lastTrafoLoad);
     for (const b of this.warnBeacons) {
       if (b.status === 'critical') {
         const p = 0.7 + 1.3 * (0.5 + 0.5 * Math.sin(this.timeSec * 8.0));

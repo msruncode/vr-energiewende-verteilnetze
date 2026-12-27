@@ -1,6 +1,7 @@
 import './style.css';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
@@ -47,7 +48,7 @@ const appState = {
   paused: false,
   ultraGfx: urlParams.get('gfx') !== 'fast',
   soundEnabled: false,
-  badgesVisible: !hideHudParam,
+  badgesVisible: urlParams.get('labels') !== '0',
   baseline: null,
 };
 
@@ -61,6 +62,12 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.94;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.xr.enabled = true;
+if (typeof renderer.xr.setFoveation === 'function') renderer.xr.setFoveation(0.5);
+if (typeof renderer.xr.setFramebufferScaleFactor === 'function') renderer.xr.setFramebufferScaleFactor(1.25);
+
+const labelLayer = document.getElementById('label-layer');
+const labelRenderer = new CSS2DRenderer({ element: labelLayer });
+labelRenderer.setSize(window.innerWidth, window.innerHeight);
 
 const scene = new THREE.Scene();
 const cameraRig = new THREE.Group();
@@ -108,8 +115,9 @@ composer.addPass(bloomPass);
 composer.addPass(new OutputPass());
 
 const gridScene = new GridScene(scene, renderer);
-if (hideHudParam) gridScene.setBadgesVisible(false);
+gridScene.setBadgesVisible(!hideHudParam);
 const meterNodes = new MeterNodes(scene);
+meterNodes.setLabelsVisible(appState.badgesVisible);
 const audioEngine = new AudioEngine();
 
 let wsClient;
@@ -296,6 +304,7 @@ hud = new DesktopHud({
   onToggleBadges: () => {
     appState.badgesVisible = !appState.badgesVisible;
     gridScene.setBadgesVisible(appState.badgesVisible);
+    meterNodes.setLabelsVisible(appState.badgesVisible);
     refreshUi();
   },
   onSaveBaseline: () => {
@@ -435,6 +444,7 @@ window.addEventListener('resize', () => {
   composer.setSize(nw, nh);
   gtaoPass.setSize(nw, nh);
   bloomPass.setSize(nw, nh);
+  labelRenderer.setSize(nw, nh);
 });
 
 if (!hideHudParam) gridScene.setSelected('house', 'house_1');
@@ -451,9 +461,10 @@ renderer.setAnimationLoop((now) => {
   lastTime = now;
 
   if (!renderer.xr.isPresenting) orbit.update();
+  const isVr = renderer.xr.isPresenting;
   vrControls.tick(dt);
   gridScene.tick(dt);
-  meterNodes.tick(dt, camera);
+  meterNodes.tick(dt, camera, isVr);
 
   if (appState.playing && !appState.paused && appState.state) {
     playAccum += dt;
@@ -480,5 +491,8 @@ renderer.setAnimationLoop((now) => {
     composer.render();
   } else {
     renderer.render(scene, camera);
+  }
+  if (!renderer.xr.isPresenting) {
+    labelRenderer.render(scene, camera);
   }
 });
