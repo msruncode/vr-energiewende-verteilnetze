@@ -17,9 +17,11 @@
 | :---: | :---: |
 | ![Straßenansicht mit 6 detaillierten deutschen Gebäudetypen](docs/media/showcase_street_architecture.png) | ![Bodenradar mit transparentem Straßenaufbau und roter Warnung auf L1](docs/media/showcase_ground_radar.png) |
 
-![Überblick aller 6 architektonischen Gebäudetypen im Verteilnetz](docs/media/showcase_neighborhood.png)
+| Überblick aller 6 Gebäude, Windräder & Objekt-24h-Kurve | Begehbares Eco-Musterhaus (`H1`: Speicher, HAK & Pufferspeicher) |
+| :---: | :---: |
+| ![Überblick aller 6 architektonischen Gebäudetypen im Verteilnetz](docs/media/showcase_neighborhood.png) | ![Innenansicht des begehbaren Eco-Musterhauses mit Speicher und HAK](docs/media/showcase_walkin_eco_house.png) |
 
-*Live in Echtzeit gerendert mit prozeduralen PBR-Texturen (Klinker, Mineralputz, Dachziegel, Holzlamellen, Solarzellen, Asphalt, Verbundpflaster), ACES-Filmic-Tonemapping, `RoomEnvironment`-Reflexionen und dynamischem Himmel-/Tag-Nacht-Wechsel – optimiert für Desktop & Meta Quest 3 (WebXR).*
+*Echtzeit-WebGL2-Rendering mit `512×512` prozeduralen PBR-Texturen (`map`/`bumpMap`/`roughnessMap`), `MeshPhysicalMaterial` Clearcoat-Glas/-Autolack/-Solarmodulen, dynamischer `Sky`-IBL, Windkraftanlagen, mehrästigen Bäumen und Desktop-Post-Processing (`EffectComposer`: MSAA → `GTAOPass` Kontakt-AO → selektiver HDR-`UnrealBloomPass` → `ACES Filmic`). Im Meta-Quest-3-WebXR-Modus automatisch umgangen für 72–90 FPS.*
 
 ---
 
@@ -27,14 +29,14 @@
 
 | Bereich | Funktionsumfang |
 | :--- | :--- |
-| **3D-Straßenzug & Begehung** | 6 Gebäude (`H1` begehbar inkl. Speicher & HAK), begehbare Trafostation (`rONT`), Kabelverteilerschrank, öffentliche Ladesäule (`2×22 kW`), PV, Wärmepumpen & E-Autos/Verbrenner |
+| **3D-Straßenzug & Begehung** | 6 detaillierte deutsche Gebäudetypen (`H1` begehbar mit Eichenparkett, Heimspeicher, Smart-Meter-HAK & Pufferspeicher), begehbare Trafostation (`rONT`), KVS, öffentl. Ladesäule (`2×22 kW`), PV auf Aluschienen, WP, Bistro-Tische, Clearcoat-E-Autos/Verbrenner |
 | **Bodenradar / X-Ray-Modus** | Schaltbare transparente Straßenoberfläche mit Stromkabeln (`NAYY 4x150` / `4x240`), animiertem Energiefluss (inkl. PV-Rückspeisung), Hausanschlüssen, Fernwärme & Gasleitung |
-| **Realistische 400V-Simulation** | Radiale 3-Phasen-Lastflussberechnung, urbane & ländliche Leitungslängen, 3 Tagestypen (Winter, Sommer, Übergang), Batteriespeicher-SOC, § 14a EnWG Flexibilisierung & rONT-Regelung |
-| **Virtuelle Messknoten (`K1–K4`)** | 3D-Messsäulen mit nachlaufendem Analogzeiger, Spannung/ΔU, Strom, Leistung, Auslastung und blinkender DIN-EN-50160-Warnleuchte |
-| **Meta Quest 3 & Desktop** | Schwebendes interaktives 3D-VR-Leitstand-Panel (3 Tabs), Laser-Raycast, Thumbstick-Locomotion, Snap-Turn & Teleport sowie vollständiges Desktop-HUD ohne Installation |
+| **Realistische 400V-Simulation** | Radiale 3-Phasen-Lastflussberechnung, urbane & ländliche Leitungslängen, **3 Klimaregionen** (`Rheinland`, `Mittelgebirge`, `Süddeutschland`), 3 Tagestypen, Batteriespeicher-SOC, § 14a EnWG Flexibilisierung & rONT-Regelung |
+| **Virtuelle Messknoten (`K1–K4`)** | Hochauflösende `512×352`-Smart-Grid-Stelen mit nachlaufendem Analogzeiger, Spannung/ΔU, Strom, Leistung, Auslastung und blinkender DIN-EN-50160-Warnleuchte |
+| **Meta Quest 3 & Desktop** | Schwebendes interaktives 3D-VR-Leitstand-Panel (3 Tabs), Laser-Raycast, Thumbstick-Locomotion, Snap-Turn & Teleport, **Grafik-Toggle (Ultra / Schnell)**, **Labels-Toggle** & WebAudio-Klangkulisse (50Hz-Trafobrummen) |
 | **Multi-Session & Multiplayer** | Getestet mit **25+ parallelen, isolierten Sitzungen**, synchronisierten Multiplayer-Avataren, Anti-Stale-Revision-Guard und Dozierenden-Überblick (ohne zentrale Persistenz) |
-| **Auswertung & Export** | 24h-Zeitraffer, Wochenbilanz, Wirtschaftlichkeitsvergleich vs. Kupfer-Vollausbau, Gamification (Score + 3 Missionen), **PDF-Report** mit Vektordiagramm & **Excel-Export (`.xlsx`, 5 Sheets)** |
-| **DSGVO & Sprache** | Anonyme Session-IDs ohne Zeitstempel, RAM-only Positionsdaten, Einwilligungsdialog, technisch wirksamer Pausen-/Sensor-Aus-Modus, vollständige **DE/EN**-Oberfläche & 7-Schritte-Tutorial |
+| **Auswertung & Vergleich** | 24h-Zeitraffer, **Objekt-24h-Detailgraph (PV/WP/EV)** im Inspektor, **Vorher/Nachher-Szenario-Vergleich (A → B)**, Wochenbilanz, Wirtschaftlichkeit vs. Kupfer-Vollausbau, Gamification (Score + 3 Missionen), **PDF-Report** & **Excel-Export (`.xlsx`, 5 Sheets)** |
+| **DSGVO, Tutorial & Sprache** | Anonyme Session-IDs ohne Zeitstempel, RAM-only Positionsdaten, Einwilligungsdialog, technisch wirksamer Pausen-/Sensor-Aus-Modus (inkl. Audio-Mute), **DE/EN**-Oberfläche & **7-Schritte-Tutorial mit geführten 3D-Kamerafahrten** |
 | **Unity-6-Migration** | Sofort importierbare C#-Referenzmodule in [`unity-bridge/`](unity-bridge/) für native Meta-Quest-3-OpenXR- und Unity-WebGL-Builds gegen dasselbe Python-Backend |
 
 ---

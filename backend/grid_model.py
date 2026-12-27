@@ -34,6 +34,12 @@ DENSITY_LENGTHS_M: Dict[str, Dict[str, float]] = {
 
 DAY_TYPES = ("winter_workday", "summer_sunday", "transition_workday")
 
+CLIMATE_REGIONS: Dict[str, Dict[str, float]] = {
+    "rheinland": {"hp_factor": 1.0, "pv_factor": 1.0},
+    "mittelgebirge": {"hp_factor": 1.18, "pv_factor": 0.92},
+    "sued": {"hp_factor": 0.94, "pv_factor": 1.16},
+}
+
 # Normalized 24-hour curves (0..23)
 HH_PROFILE = [
     0.34, 0.30, 0.28, 0.28, 0.32, 0.45,
@@ -108,6 +114,7 @@ def create_default_state(
     density: str = "urban",
     day_type: str = "winter_workday",
     hour: int = 18,
+    climate_region: str = "rheinland",
 ) -> Dict[str, Any]:
     """Return a clean, realistic initial distribution grid state.
 
@@ -119,11 +126,14 @@ def create_default_state(
         density = "urban"
     if day_type not in DAY_TYPES:
         day_type = "winter_workday"
+    if climate_region not in CLIMATE_REGIONS:
+        climate_region = "rheinland"
     hour = max(0, min(23, int(hour)))
 
     return {
         "density": density,
         "day_type": day_type,
+        "climate_region": climate_region,
         "hour": hour,
         "trafo": {
             "id": "trafo_1",
@@ -295,6 +305,20 @@ def apply_state_patch(state: Dict[str, Any], patch: Dict[str, Any]) -> Tuple[Dic
             }[val]
             notes_de.append(f"Tag: {day_de}")
             notes_en.append(f"Day: {val}")
+        if "climate_region" in changes:
+            val = _snap_enum(
+                changes["climate_region"],
+                tuple(CLIMATE_REGIONS.keys()),
+                new_state.get("climate_region", "rheinland"),
+            )
+            new_state["climate_region"] = val
+            reg_de = {
+                "rheinland": "Rheinland",
+                "mittelgebirge": "Mittelgebirge",
+                "sued": "Süddeutschland",
+            }[val]
+            notes_de.append(f"Klimaregion: {reg_de}")
+            notes_en.append(f"Climate: {val}")
         if "hour" in changes:
             h = max(0, min(23, int(changes["hour"])))
             new_state["hour"] = h
@@ -429,6 +453,10 @@ def _simulate_24h_internal(state: Dict[str, Any]) -> Tuple[List[Dict[str, Any]],
     pub_cfg = state["public_charger"]
 
     density_factor = 1.0 if density == "urban" else 0.72
+    climate_key = state.get("climate_region", "rheinland")
+    climate_cfg = CLIMATE_REGIONS.get(climate_key, CLIMATE_REGIONS["rheinland"])
+    hp_climate = climate_cfg["hp_factor"]
+    pv_climate = climate_cfg["pv_factor"]
     pv_curve = PV_CURVES[day_type]
     hp_curve = HP_CURVES[day_type]
 
@@ -462,9 +490,9 @@ def _simulate_24h_internal(state: Dict[str, Any]) -> Tuple[List[Dict[str, Any]],
 
         for house in state["houses"]:
             base_kw = house["base_load_kw"] * density_factor * HH_PROFILE[h]
-            # Thermal renovation saves ~35% heating power
+            # Thermal renovation saves ~35% heating power; climate region scales heating demand
             reno_factor = 0.65 if house["renovated"] else 1.0
-            hp_kw = house["heat_pump_kw"] * hp_curve[h] * reno_factor
+            hp_kw = house["heat_pump_kw"] * hp_curve[h] * reno_factor * hp_climate
             if house["hp_flex_14a"] and evening_peak and hp_kw > 4.2:
                 # §14a EnWG dims controllable loads smoothly (min. 4.2 kW guaranteed)
                 hp_kw = 4.2 + 0.15 * (hp_kw - 4.2)
@@ -474,7 +502,7 @@ def _simulate_24h_internal(state: Dict[str, Any]) -> Tuple[List[Dict[str, Any]],
                 curve = EV_SMART if house["smart_charging"] else EV_UNCONTROLLED
                 ev_kw = house["wallbox_kw"] * curve[h]
 
-            pv_kw = house["pv_kwp"] * pv_curve[h]
+            pv_kw = house["pv_kwp"] * pv_curve[h] * pv_climate
 
             raw_demand = base_kw + hp_kw + ev_kw
             net_before_bat = raw_demand - pv_kw
@@ -906,12 +934,20 @@ def simulate_grid(state: Dict[str, Any]) -> Dict[str, Any]:
         for pt in timeseries
     ]
 
+    houses_ts: Dict[str, List[Dict[str, Any]]] = {h["id"]: [] for h in state["houses"]}
+    for pt in timeseries:
+        hr = pt["hour"]
+        for hid, hdata in pt["houses"].items():
+            houses_ts[hid].append({"hour": hr, **hdata})
+
     return {
         "hour": hour,
         "day_type": state["day_type"],
+        "climate_region": state.get("climate_region", "rheinland"),
         "density": state["density"],
         "snapshot": snapshot,
         "timeseries_24h": compact_series,
+        "houses_timeseries_24h": houses_ts,
         "weekly_balance": weekly_balance,
         "economics": economics,
         "gamification": gamification,

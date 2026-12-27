@@ -180,6 +180,7 @@ def generate_pdf_report(session: Any, lang: str = "de") -> bytes:
     rows_meta = [
         ("Session-ID", f"{session.session_id}  (Rev. {session.revision})"),
         ("Bebauungsdichte / Density", density_label),
+        ("Klimaregion / Climate", st.get("climate_region", "rheinland")),
         ("Tagestyp & Uhrzeit / Day & Hour", f"{day_labels.get(st['day_type'], st['day_type'])} · {st['hour']:02d}:00"),
         ("Transformator", f"{st['trafo']['rated_kva']} kVA · rONT: {'ON' if st['trafo']['ront_enabled'] else 'OFF'} · Tap: {st['trafo']['tap_percent']:+.1f}%"),
         ("Gamification-Score", f"{gam['score']} / 100  ({'STABIL' if gam['kpis']['grid_stable'] else 'GRENZWERT ÜBERSCHRITTEN'})"),
@@ -338,6 +339,7 @@ def generate_xlsx_report(session: Any, lang: str = "de") -> bytes:
     summary_rows = [
         ("Session-ID", session.session_id, f"Revision {session.revision}"),
         ("Bebauungsdichte", st["density"], "urban / rural"),
+        ("Klimaregion", st.get("climate_region", "rheinland"), "rheinland / mittelgebirge / sued"),
         ("Tagestyp", st["day_type"], ""),
         ("Uhrzeit", f"{st['hour']:02d}:00", "h"),
         ("Trafo Nennleistung", st["trafo"]["rated_kva"], "kVA"),

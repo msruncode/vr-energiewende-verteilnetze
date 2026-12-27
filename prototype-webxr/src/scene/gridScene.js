@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { TextureLibrary } from './textures.js';
 import { buildArchitecturalHouse } from './buildings.js';
 
@@ -54,13 +55,25 @@ function makeHvWarningTexture() {
 }
 
 /**
- * Interactive, architecturally detailed, Meta-Quest-3-optimized 3D distribution grid scene.
- * Includes procedural PBR textures, atmospheric sky dome, sculpted vehicles,
- * walk-in substation & eco showhome, ground-radar transparency mode & flow particles.
+ * 2026 State-of-the-Art WebGL2 / WebXR distribution grid environment:
+ * - Physical Rayleigh/Mie Sky shader + dynamic PMREM sky IBL reflections
+ * - Animated clouds & rotating distant wind turbines
+ * - Sculpted clearcoat ExtrudeGeometry vehicles
+ * - Multi-branched botanical trees swaying gently in the wind
+ * - Walk-in Eco Showhome & walk-in Transformer Substation with warm PointLights
+ * - Ground-Radar X-Ray transparency mode with HDR-blooming power cables
  */
 export class GridScene {
-  constructor(scene) {
+  constructor(scene, renderer = null) {
     this.scene = scene;
+    this.renderer = renderer;
+    this.pmrem = renderer ? new THREE.PMREMGenerator(renderer) : null;
+    this.skyEnvScene = new THREE.Scene();
+    this.iblSky = new Sky();
+    this.iblSky.scale.setScalar(200);
+    this.skyEnvScene.add(this.iblSky);
+    this.lastIblKey = '';
+
     this.root = new THREE.Group();
     this.scene.add(this.root);
     this.texLib = new TextureLibrary();
@@ -78,18 +91,25 @@ export class GridScene {
     this.glassMats = [];
     this.fans = [];
     this.warnBeacons = [];
+    this.windRotors = [];
+    this.treeCrowns = [];
+    this.clouds = [];
     this.timeSec = 0;
 
-    // Shared street/ground materials (fade cleanly in Ground Radar X-Ray mode)
+    const asphalt = this.texLib.getAsphalt(14, 1.4);
     this.roadMat = new THREE.MeshStandardMaterial({
-      map: this.texLib.getAsphalt(14, 1.4),
-      roughness: 0.88,
-      metalness: 0.05,
+      map: asphalt.map,
+      roughnessMap: asphalt.roughnessMap,
+      roughness: 0.9,
+      metalness: 0.06,
       transparent: true,
       opacity: 1.0,
     });
+    const paving = this.texLib.getPaving(18, 1.2);
     this.sidewalkMat = new THREE.MeshStandardMaterial({
-      map: this.texLib.getPaving(18, 1.2),
+      map: paving.map,
+      bumpMap: paving.bumpMap,
+      bumpScale: 0.035,
       roughness: 0.9,
       transparent: true,
       opacity: 1.0,
@@ -101,7 +121,7 @@ export class GridScene {
       opacity: 1.0,
     });
     this.curbMat = new THREE.MeshStandardMaterial({
-      color: 0x9ca3af,
+      color: 0xa1a7b3,
       roughness: 0.85,
       transparent: true,
       opacity: 1.0,
@@ -110,7 +130,7 @@ export class GridScene {
       color: 0x3b2f26,
       roughness: 1.0,
       transparent: true,
-      opacity: 0.94,
+      opacity: 0.95,
     });
 
     this.houseLayoutBase = [
@@ -122,7 +142,8 @@ export class GridScene {
       { id: 'house_6', type: 'Mischbau', x: 12.2, z: 8.8, side: 1, w: 8.0, h: 6.9, d: 6.2, walkIn: false },
     ];
 
-    this._buildSkyDomeAndLights();
+    this._buildPhysicalSkyAndLights();
+    this._buildCloudsAndWindTurbines();
     this._buildGroundAndRoad();
     this._buildUndergroundUtilities();
     this._buildSubstationAndCabinet();
@@ -132,13 +153,14 @@ export class GridScene {
     this._buildSelectionRing();
   }
 
-  _buildSkyDomeAndLights() {
+  _buildPhysicalSkyAndLights() {
+    // Crisp filmic atmospheric sky dome for direct view (never clips to white under Bloom)
     this.skyUniforms = {
-      topColor: { value: new THREE.Color(0x2867b2) },
-      horizonColor: { value: new THREE.Color(0xb8dcfa) },
+      topColor: { value: new THREE.Color(0x1f62b8) },
+      horizonColor: { value: new THREE.Color(0xbce0fb) },
       bottomColor: { value: new THREE.Color(0x475569) },
     };
-    const skyMat = new THREE.ShaderMaterial({
+    const skyDomeMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
       toneMapped: false,
@@ -159,104 +181,220 @@ export class GridScene {
         void main() {
           float h = normalize(vWorldPos).y;
           vec3 col = h >= 0.0
-            ? mix(horizonColor, topColor, pow(h, 0.55))
+            ? mix(horizonColor, topColor, pow(h, 0.52))
             : mix(horizonColor, bottomColor, min(1.0, -h * 4.0));
           gl_FragColor = vec4(col, 1.0);
         }
       `,
     });
-    const sky = new THREE.Mesh(new THREE.SphereGeometry(165, 24, 16), skyMat);
-    this.scene.add(sky);
+    this.sky = new THREE.Mesh(new THREE.SphereGeometry(260, 28, 16), skyDomeMat);
+    this.scene.add(this.sky);
+    this.sunVec = new THREE.Vector3();
 
-    this.scene.fog = new THREE.FogExp2(0x9bc4e8, 0.0068);
+    this.scene.fog = new THREE.FogExp2(0xc8e0f7, 0.0054);
 
-    this.hemiLight = new THREE.HemisphereLight(0xd9efff, 0x5c6652, 0.9);
+    this.hemiLight = new THREE.HemisphereLight(0xd9efff, 0x5c6652, 0.85);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xfff4dd, 1.85);
-    this.sunLight.position.set(22, 32, 20);
+    this.sunLight = new THREE.DirectionalLight(0xfff5e0, 2.2);
+    this.sunLight.position.set(22, 34, 22);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
     this.sunLight.shadow.camera.near = 4;
-    this.sunLight.shadow.camera.far = 96;
+    this.sunLight.shadow.camera.far = 100;
     const s = 38;
     this.sunLight.shadow.camera.left = -s;
     this.sunLight.shadow.camera.right = s;
     this.sunLight.shadow.camera.top = s;
     this.sunLight.shadow.camera.bottom = -s;
-    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.bias = -0.0004;
     this.sunLight.shadow.normalBias = 0.025;
     this.scene.add(this.sunLight);
 
-    // Subtle cool sky fill light from opposite side for crisp architectural shading
     this.fillLight = new THREE.DirectionalLight(0x93c5fd, 0.45);
-    this.fillLight.position.set(-20, 14, -18);
+    this.fillLight.position.set(-22, 16, -20);
     this.scene.add(this.fillLight);
   }
 
+  _updateSkyAndIbl(hour, dayType) {
+    const isSummer = dayType === 'summer_sunday';
+    const dayPhase = Math.max(0, Math.sin(((hour - 6) / 12) * Math.PI));
+    const elevationDeg = 4 + dayPhase * (isSummer ? 52 : 28);
+    // Keep sun angled diagonally behind/beside camera to sculpt facades without blinding glare
+    const azimuthDeg = -135 + (hour / 24) * 75;
+
+    const phi = THREE.MathUtils.degToRad(90 - elevationDeg);
+    const theta = THREE.MathUtils.degToRad(azimuthDeg);
+    this.sunVec.setFromSphericalCoords(1, phi, theta);
+
+    const turbidity = isSummer ? 2.0 : 3.2;
+    const rayleigh = dayPhase > 0.25 ? (isSummer ? 2.6 : 2.9) : 3.4;
+    const mieCoeff = 0.0011;
+    const mieG = 0.72;
+
+    const u = this.iblSky.material.uniforms;
+    u['turbidity'].value = turbidity;
+    u['rayleigh'].value = rayleigh;
+    u['mieCoefficient'].value = mieCoeff;
+    u['mieDirectionalG'].value = mieG;
+    u['sunPosition'].value.copy(this.sunVec);
+
+    const golden = Math.max(0, 1 - Math.abs(dayPhase - 0.24) * 3.0);
+    const topCol = new THREE.Color(0x0c1a36).lerp(
+      new THREE.Color(isSummer ? 0x1d5fb8 : 0x3b6fa8),
+      Math.pow(dayPhase, 0.55)
+    );
+    const horCol = new THREE.Color(0x1f3154)
+      .lerp(new THREE.Color(isSummer ? 0xbfe2fd : 0xbdd5eb), Math.pow(dayPhase, 0.55))
+      .lerp(new THREE.Color(0xf6b582), golden * 0.42);
+    this.skyUniforms.topColor.value.copy(topCol);
+    this.skyUniforms.horizonColor.value.copy(horCol);
+
+    const iblKey = `${Math.round(hour)}_${dayType}`;
+    if (this.pmrem && this.lastIblKey !== iblKey) {
+      this.lastIblKey = iblKey;
+      const rt = this.pmrem.fromScene(this.skyEnvScene, 0.04);
+      if (this.scene.environment) this.scene.environment.dispose();
+      this.scene.environment = rt.texture;
+      this.scene.environmentIntensity = 0.34 + dayPhase * 0.28;
+    }
+
+    const fogCol = horCol.clone();
+    this.scene.fog.color.copy(fogCol);
+    this.scene.fog.density = 0.0036;
+
+    this.sunLight.position.copy(this.sunVec).multiplyScalar(42);
+    this.sunLight.intensity = 0.52 + dayPhase * (isSummer ? 1.85 : 1.25);
+    this.sunLight.color.set(golden > 0.35 ? 0xffd7aa : 0xfff8eb);
+    this.hemiLight.intensity = 0.58 + dayPhase * 0.42;
+    this.fillLight.intensity = 0.65;
+
+    const nightFactor = dayPhase < 0.28 ? Math.min(1, (0.28 - dayPhase) / 0.28) : 0;
+    for (const lamp of this.lamps) {
+      lamp.color.setRGB(1.8 * nightFactor + 0.6, 1.45 * nightFactor + 0.55, 0.7 * nightFactor + 0.4);
+    }
+    for (const pl of this.porchLights) {
+      pl.emissiveIntensity = 0.2 + nightFactor * 1.7;
+    }
+    for (const gm of this.glassMats) {
+      gm.emissiveIntensity = nightFactor * 1.15;
+    }
+    for (const c of this.clouds) {
+      c.material.opacity = 0.16 + dayPhase * 0.46;
+    }
+  }
+
+  _buildCloudsAndWindTurbines() {
+    // Soft high-altitude cloud cards
+    const cTex = this.texLib.getCloudTexture();
+    const cloudCoords = [
+      [-48, 36, -68, 28, 12],
+      [-10, 42, -78, 36, 14],
+      [38, 38, -72, 32, 12],
+      [62, 35, -36, 26, 11],
+      [-65, 34, -22, 24, 10],
+    ];
+    for (const [x, y, z, w, h] of cloudCoords) {
+      const m = new THREE.MeshBasicMaterial({ map: cTex, transparent: true, opacity: 0.6, depthWrite: false });
+      const card = new THREE.Mesh(new THREE.PlaneGeometry(w, h), m);
+      card.position.set(x, y, z);
+      card.userData = { baseX: x };
+      this.scene.add(card);
+      this.clouds.push(card);
+    }
+
+    // 3 Distant Wind Turbines on the hills (iconic energy transition backdrop!)
+    const wtMat = new THREE.MeshStandardMaterial({ color: 0xeef2f6, roughness: 0.35, metalness: 0.15 });
+    const wtSpecs = [
+      [-34, 4.5, -52, 1.0],
+      [-8, 6.2, -62, 1.15],
+      [28, 4.2, -55, 0.95],
+    ];
+    for (const [x, y, z, sc] of wtSpecs) {
+      const wt = new THREE.Group();
+      wt.position.set(x, y, z);
+      wt.scale.setScalar(sc);
+      const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.58, 19, 12), wtMat);
+      tower.position.y = 9.5;
+      wt.add(tower);
+      const nacelle = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.0, 2.3), wtMat);
+      nacelle.position.set(0, 19.2, 0.25);
+      wt.add(nacelle);
+      const rotor = new THREE.Group();
+      rotor.position.set(0, 19.2, 1.48);
+      const hub = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.95, 10).rotateX(Math.PI / 2), wtMat);
+      rotor.add(hub);
+      for (let b = 0; b < 3; b++) {
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.32, 7.6, 0.1), wtMat);
+        blade.position.y = 3.9;
+        const holder = new THREE.Group();
+        holder.rotation.z = (b * Math.PI * 2) / 3;
+        holder.add(blade);
+        rotor.add(holder);
+      }
+      wt.add(rotor);
+      this.root.add(wt);
+      this.windRotors.push(rotor);
+    }
+  }
+
   _buildGroundAndRoad() {
-    // Subsurface earth beneath trench
     const earth = new THREE.Mesh(
-      new THREE.PlaneGeometry(180, 130),
+      new THREE.PlaneGeometry(190, 140),
       new THREE.MeshStandardMaterial({ color: 0x1a1512, roughness: 1.0 })
     );
     earth.rotation.x = -Math.PI / 2;
     earth.position.y = -2.25;
     this.root.add(earth);
 
-    // Grass plane (fades in Ground Radar mode)
-    const grass = new THREE.Mesh(new THREE.PlaneGeometry(150, 96), this.grassMat);
+    const grass = new THREE.Mesh(new THREE.PlaneGeometry(165, 110), this.grassMat);
     grass.rotation.x = -Math.PI / 2;
     grass.receiveShadow = true;
     this.root.add(grass);
     this.teleportMeshes.push(grass);
 
-    // Distant rolling hills silhouette for depth
-    const hillMat = new THREE.MeshStandardMaterial({ color: 0x3b6040, roughness: 0.98 });
+    const hillMat = new THREE.MeshStandardMaterial({ color: 0x3a613f, roughness: 0.98 });
     const hills = [
-      { x: -38, z: -48, r: 28, sy: 0.24 },
-      { x: 10, z: -54, r: 34, sy: 0.28 },
-      { x: 52, z: -44, r: 26, sy: 0.22 },
-      { x: -45, z: 46, r: 26, sy: 0.2 },
-      { x: 25, z: 48, r: 30, sy: 0.22 },
+      { x: -42, z: -56, r: 32, sy: 0.25 },
+      { x: 6, z: -64, r: 38, sy: 0.3 },
+      { x: 54, z: -52, r: 30, sy: 0.24 },
+      { x: -48, z: 52, r: 28, sy: 0.2 },
+      { x: 26, z: 54, r: 32, sy: 0.22 },
     ];
     for (const h of hills) {
-      const m = new THREE.Mesh(new THREE.SphereGeometry(h.r, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2), hillMat);
-      m.scale.set(1.2, h.sy, 0.85);
-      m.position.set(h.x, -0.3, h.z);
+      const m = new THREE.Mesh(new THREE.SphereGeometry(h.r, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2), hillMat);
+      m.scale.set(1.25, h.sy, 0.85);
+      m.position.set(h.x, -0.4, h.z);
       this.root.add(m);
     }
 
-    // Asphalt road
-    const road = new THREE.Mesh(new THREE.BoxGeometry(74, 0.12, 6.2), this.roadMat);
+    const road = new THREE.Mesh(new THREE.BoxGeometry(78, 0.12, 6.2), this.roadMat);
     road.position.set(0, 0.04, 0);
     road.receiveShadow = true;
     this.root.add(road);
     this.teleportMeshes.push(road);
 
-    // Road edge solid white lines + dashed centerline
-    const markMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc, transparent: true, opacity: 0.78 });
+    const markMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc, transparent: true, opacity: 0.8 });
     for (const sz of [-2.85, 2.85]) {
-      const edge = new THREE.Mesh(new THREE.PlaneGeometry(72, 0.11), markMat);
+      const edge = new THREE.Mesh(new THREE.PlaneGeometry(76, 0.11), markMat);
       edge.rotation.x = -Math.PI / 2;
       edge.position.set(0, 0.11, sz);
       this.root.add(edge);
     }
-    for (let x = -32; x <= 32; x += 4.2) {
+    for (let x = -34; x <= 34; x += 4.2) {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(2.1, 0.14), markMat);
       m.rotation.x = -Math.PI / 2;
       m.position.set(x, 0.11, 0);
       this.root.add(m);
     }
 
-    // Curbs & interlocking paver sidewalks
     for (const side of [-1, 1]) {
-      const curb = new THREE.Mesh(new THREE.BoxGeometry(74, 0.2, 0.22), this.curbMat);
+      const curb = new THREE.Mesh(new THREE.BoxGeometry(78, 0.2, 0.22), this.curbMat);
       curb.position.set(0, 0.1, side * 3.16);
       curb.receiveShadow = true;
       this.root.add(curb);
 
-      const sw = new THREE.Mesh(new THREE.BoxGeometry(74, 0.16, 2.0), this.sidewalkMat);
+      const sw = new THREE.Mesh(new THREE.BoxGeometry(78, 0.16, 2.0), this.sidewalkMat);
       sw.position.set(0, 0.08, side * 4.25);
       sw.receiveShadow = true;
       this.root.add(sw);
@@ -268,25 +406,22 @@ export class GridScene {
     this.undergroundGroup = new THREE.Group();
     this.root.add(this.undergroundGroup);
 
-    // Gravel trench bed
     const trench = new THREE.Mesh(new THREE.BoxGeometry(54, 0.14, 4.0), this.trenchWallMat);
     trench.position.set(-1, -1.42, 0);
     this.undergroundGroup.add(trench);
 
     const segDefs = [
-      { id: 'line_1', label: 'L1', x1: -25.0, x2: -8.0, z: -0.5 },
-      { id: 'line_2', label: 'L2', x1: -8.0, x2: 6.0, z: -0.5 },
-      { id: 'line_3', label: 'L3', x1: 6.0, x2: 20.5, z: -0.5 },
+      { id: 'line_1', x1: -25.0, x2: -8.0, z: -0.5 },
+      { id: 'line_2', x1: -8.0, x2: 6.0, z: -0.5 },
+      { id: 'line_3', x1: 6.0, x2: 20.5, z: -0.5 },
     ];
     for (const seg of segDefs) {
       const len = seg.x2 - seg.x1;
       const geo = new THREE.CylinderGeometry(0.15, 0.15, len, 14);
       geo.rotateZ(Math.PI / 2);
-      const mat = new THREE.MeshStandardMaterial({
-        color: 0x22c55e,
-        emissive: 0x166534,
-        emissiveIntensity: 0.45,
-        roughness: 0.32,
+      const mat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0.2, 1.05, 0.45),
+        toneMapped: false,
       });
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.set((seg.x1 + seg.x2) / 2, -0.78, seg.z);
@@ -296,8 +431,8 @@ export class GridScene {
 
       for (let i = 0; i < 4; i++) {
         const p = new THREE.Mesh(
-          new THREE.SphereGeometry(0.18, 12, 12),
-          new THREE.MeshBasicMaterial({ color: 0x67e8f9 })
+          new THREE.SphereGeometry(0.19, 12, 12),
+          new THREE.MeshBasicMaterial({ color: new THREE.Color(0.4, 1.4, 1.7), toneMapped: false })
         );
         p.position.set(seg.x1 + (i / 4) * len, -0.78, seg.z);
         this.undergroundGroup.add(p);
@@ -306,13 +441,11 @@ export class GridScene {
       this.lineObjects.set(seg.id, { mesh, mat, seg });
     }
 
-    // Vertical riser from substation to feeder L1
-    const riserMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0c4a6e, emissiveIntensity: 0.4 });
+    const riserMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0c4a6e, emissiveIntensity: 0.45 });
     const riserTrafo = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 1.35, 10), riserMat);
     riserTrafo.position.set(-25, -0.2, -0.5);
     this.undergroundGroup.add(riserTrafo);
 
-    // Service drops to all 6 houses
     this.serviceDrops = new Map();
     for (const h of this.houseLayoutBase) {
       const zStart = -0.5;
@@ -320,7 +453,7 @@ export class GridScene {
       const len = Math.abs(zEnd - zStart);
       const drop = new THREE.Mesh(
         new THREE.CylinderGeometry(0.08, 0.08, len, 8),
-        new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x075985, emissiveIntensity: 0.35 })
+        new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x075985, emissiveIntensity: 0.4 })
       );
       drop.rotation.x = Math.PI / 2;
       drop.position.set(h.x, -0.82, (zStart + zEnd) / 2);
@@ -328,47 +461,49 @@ export class GridScene {
       this.serviceDrops.set(h.id, drop);
     }
 
-    // District heating pipes (supply orange-red, return blue) & gas pipe (yellow)
     const heatSup = new THREE.Mesh(
       new THREE.CylinderGeometry(0.11, 0.11, 50, 12).rotateZ(Math.PI / 2),
-      new THREE.MeshStandardMaterial({ color: 0xf97316, emissive: 0x7c2d12, emissiveIntensity: 0.3 })
+      new THREE.MeshStandardMaterial({ color: 0xf97316, emissive: 0x9a3412, emissiveIntensity: 0.35 })
     );
     heatSup.position.set(-1, -1.02, 0.72);
     this.undergroundGroup.add(heatSup);
 
     const heatRet = new THREE.Mesh(
       new THREE.CylinderGeometry(0.11, 0.11, 50, 12).rotateZ(Math.PI / 2),
-      new THREE.MeshStandardMaterial({ color: 0x2563eb, emissive: 0x1e3a8a, emissiveIntensity: 0.3 })
+      new THREE.MeshStandardMaterial({ color: 0x2563eb, emissive: 0x1e3a8a, emissiveIntensity: 0.35 })
     );
     heatRet.position.set(-1, -1.02, 1.05);
     this.undergroundGroup.add(heatRet);
 
     const gasPipe = new THREE.Mesh(
       new THREE.CylinderGeometry(0.085, 0.085, 50, 12).rotateZ(Math.PI / 2),
-      new THREE.MeshStandardMaterial({ color: 0xeab308, emissive: 0x713f12, emissiveIntensity: 0.25 })
+      new THREE.MeshStandardMaterial({ color: 0xeab308, emissive: 0x854d0e, emissiveIntensity: 0.3 })
     );
     gasPipe.position.set(-1, -0.96, -1.25);
     this.undergroundGroup.add(gasPipe);
   }
 
   _buildSubstationAndCabinet() {
-    // Architectural walk-in Transformer Substation (Trafostation)
     this.trafoGroup = new THREE.Group();
     this.trafoGroup.position.set(-25, 0, -6.2);
     this.root.add(this.trafoGroup);
 
     const plaster = this.texLib.getPlaster(0xd8dde3, 9, 2, 1.5);
-    const wallMat = new THREE.MeshStandardMaterial({ map: plaster.map, bumpMap: plaster.bumpMap, bumpScale: 0.03, roughness: 0.8 });
+    const wallMat = new THREE.MeshStandardMaterial({ map: plaster.map, bumpMap: plaster.bumpMap, bumpScale: 0.035, roughnessMap: plaster.roughnessMap, roughness: 0.85 });
     const floorMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.88 });
-    const roofMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.62, metalness: 0.3 });
-    const doorMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.45, metalness: 0.55 });
-    const louverMat = new THREE.MeshStandardMaterial({ map: this.texLib.getLouver(), roughness: 0.55, metalness: 0.45 });
+    const roofMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.55, metalness: 0.35 });
+    const doorMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.4, metalness: 0.62 });
+    const louverMat = new THREE.MeshStandardMaterial({ map: this.texLib.getLouver(), roughness: 0.5, metalness: 0.45 });
 
     const floor = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.22, 4.6), floorMat);
     floor.position.y = 0.11;
     floor.receiveShadow = true;
     this.trafoGroup.add(floor);
     this.teleportMeshes.push(floor);
+
+    const innerLight = new THREE.PointLight(0xeef6ff, 2.0, 9, 1.6);
+    innerLight.position.set(0, 2.8, 0);
+    this.trafoGroup.add(innerLight);
 
     const backWall = new THREE.Mesh(new THREE.BoxGeometry(5.8, 3.3, 0.24), wallMat);
     backWall.position.set(0, 1.75, -2.18);
@@ -385,7 +520,6 @@ export class GridScene {
     rightWall.castShadow = true;
     this.trafoGroup.add(rightWall);
 
-    // Ventilation louver grilles on side walls
     for (const sx of [-1, 1]) {
       const vent = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 1.1), louverMat);
       vent.position.set(sx * 2.91, 1.9, 0);
@@ -393,7 +527,6 @@ export class GridScene {
       this.trafoGroup.add(vent);
     }
 
-    // Front framing + wide open steel double doors
     const fL = new THREE.Mesh(new THREE.BoxGeometry(1.15, 3.3, 0.24), wallMat);
     fL.position.set(-2.32, 1.75, 2.18);
     this.trafoGroup.add(fL);
@@ -404,7 +537,6 @@ export class GridScene {
     lintel.position.set(0, 3.08, 2.18);
     this.trafoGroup.add(lintel);
 
-    // Open double doors swung outward
     const openDoorL = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.65, 0.08), doorMat);
     openDoorL.position.set(-2.15, 1.48, 2.75);
     openDoorL.rotation.y = -0.75;
@@ -416,7 +548,6 @@ export class GridScene {
     openDoorR.castShadow = true;
     this.trafoGroup.add(openDoorR);
 
-    // Yellow HV warning sign on door
     const warnSign = new THREE.Mesh(
       new THREE.PlaneGeometry(0.45, 0.45),
       new THREE.MeshBasicMaterial({ map: makeHvWarningTexture(), transparent: true })
@@ -424,13 +555,11 @@ export class GridScene {
     warnSign.position.set(-2.32, 2.05, 2.32);
     this.trafoGroup.add(warnSign);
 
-    // Overhanging roof slab + parapet trim
     const roof = new THREE.Mesh(new THREE.BoxGeometry(6.35, 0.28, 5.15), roofMat);
     roof.position.set(0, 3.52, 0);
     roof.castShadow = true;
     this.trafoGroup.add(roof);
 
-    // Yellow safety line on substation floor
     const stripe = new THREE.Mesh(
       new THREE.PlaneGeometry(5.0, 0.12).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: 0xfacc15 })
@@ -438,10 +567,9 @@ export class GridScene {
     stripe.position.set(0, 0.23, 0.55);
     this.trafoGroup.add(stripe);
 
-    // Detailed Oil Transformer Tank + Cooling Fins + Conservator Drum + Copper Busbars
     const tank = new THREE.Mesh(
       new THREE.BoxGeometry(1.85, 1.65, 1.28),
-      new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.6, roughness: 0.35 })
+      new THREE.MeshPhysicalMaterial({ color: 0x334155, metalness: 0.65, roughness: 0.32, clearcoat: 0.35 })
     );
     tank.position.set(-0.65, 1.05, -0.5);
     tank.castShadow = true;
@@ -450,24 +578,24 @@ export class GridScene {
     for (let i = -3; i <= 3; i++) {
       const fin = new THREE.Mesh(
         new THREE.BoxGeometry(0.05, 1.38, 1.56),
-        new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.65, roughness: 0.32 })
+        new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.7, roughness: 0.3 })
       );
       fin.position.set(-0.65 + i * 0.23, 1.05, -0.5);
       this.trafoGroup.add(fin);
     }
 
     const drum = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.24, 0.24, 1.45, 14).rotateZ(Math.PI / 2),
-      new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.6, roughness: 0.3 })
+      new THREE.CylinderGeometry(0.24, 0.24, 1.45, 16).rotateZ(Math.PI / 2),
+      new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.65, roughness: 0.28 })
     );
     drum.position.set(-0.65, 2.38, -0.82);
     this.trafoGroup.add(drum);
 
-    const copperMat = new THREE.MeshStandardMaterial({ color: 0xd97706, metalness: 0.85, roughness: 0.22 });
+    const copperMat = new THREE.MeshStandardMaterial({ color: 0xd97706, metalness: 0.9, roughness: 0.18 });
     for (let i = -1; i <= 1; i++) {
       const ins = new THREE.Mesh(
         new THREE.CylinderGeometry(0.08, 0.12, 0.52, 12),
-        new THREE.MeshStandardMaterial({ color: 0x991b1b, roughness: 0.25 })
+        new THREE.MeshPhysicalMaterial({ color: 0x991b1b, roughness: 0.2, clearcoat: 0.8 })
       );
       ins.position.set(-0.65 + i * 0.48, 2.1, -0.32);
       this.trafoGroup.add(ins);
@@ -476,17 +604,16 @@ export class GridScene {
       this.trafoGroup.add(bus);
     }
 
-    // rONT control cabinet
     const rontBox = new THREE.Mesh(
       new THREE.BoxGeometry(1.0, 1.98, 0.55),
-      new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.4, roughness: 0.45 })
+      new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.45, roughness: 0.4 })
     );
     rontBox.position.set(1.55, 1.2, -1.15);
     this.trafoGroup.add(rontBox);
 
     this.rontLed = new THREE.Mesh(
       new THREE.SphereGeometry(0.11, 12, 12),
-      new THREE.MeshBasicMaterial({ color: 0x64748b })
+      new THREE.MeshBasicMaterial({ color: 0x64748b, toneMapped: false })
     );
     this.rontLed.position.set(1.55, 1.82, -0.86);
     this.trafoGroup.add(this.rontLed);
@@ -498,21 +625,17 @@ export class GridScene {
     sign.position.set(0, 3.08, 2.32);
     this.trafoGroup.add(sign);
 
-    const beaconMat = new THREE.MeshStandardMaterial({
-      color: 0x22c55e,
-      emissive: 0x22c55e,
-      emissiveIntensity: 0.85,
+    const beaconMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0.2, 1.15, 0.45),
+      toneMapped: false,
     });
-    const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.38, 12), beaconMat);
+    const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.36, 14), beaconMat);
     beacon.position.set(2.3, 3.85, 1.8);
     this.trafoGroup.add(beacon);
     this.trafoBeaconMat = beaconMat;
     this.warnBeacons.push({ mat: beaconMat, status: 'ok' });
 
-    const trafoHit = new THREE.Mesh(
-      new THREE.BoxGeometry(5.8, 3.6, 4.6),
-      new THREE.MeshBasicMaterial({ visible: false })
-    );
+    const trafoHit = new THREE.Mesh(new THREE.BoxGeometry(5.8, 3.6, 4.6), new THREE.MeshBasicMaterial({ visible: false }));
     trafoHit.position.set(0, 1.8, 0);
     trafoHit.userData = { targetType: 'trafo', targetId: 'trafo_1' };
     this.trafoGroup.add(trafoHit);
@@ -523,7 +646,7 @@ export class GridScene {
     kvs.position.set(-8, 0, -4.4);
     const kvsBody = new THREE.Mesh(
       new THREE.BoxGeometry(1.18, 1.4, 0.56),
-      new THREE.MeshStandardMaterial({ color: 0xa1a8b3, metalness: 0.35, roughness: 0.5 })
+      new THREE.MeshStandardMaterial({ color: 0xa1a8b3, metalness: 0.4, roughness: 0.45 })
     );
     kvsBody.position.y = 0.72;
     kvsBody.castShadow = true;
@@ -544,15 +667,15 @@ export class GridScene {
     this.chargerGroup.position.set(20.5, 0, -5.0);
     this.root.add(this.chargerGroup);
 
+    const pav = this.texLib.getPaving(4, 3);
     const pad = new THREE.Mesh(
       new THREE.BoxGeometry(6.6, 0.14, 4.8),
-      new THREE.MeshStandardMaterial({ map: this.texLib.getPaving(4, 3), roughness: 0.9 })
+      new THREE.MeshStandardMaterial({ map: pav.map, bumpMap: pav.bumpMap, bumpScale: 0.03, roughness: 0.88 })
     );
     pad.position.y = 0.07;
     pad.receiveShadow = true;
     this.chargerGroup.add(pad);
 
-    // Painted EV parking bay borders
     const lineMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
     for (const bx of [-3.0, 0, 3.0]) {
       const strip = new THREE.Mesh(new THREE.PlaneGeometry(0.09, 3.6).rotateX(-Math.PI / 2), lineMat);
@@ -560,10 +683,9 @@ export class GridScene {
       this.chargerGroup.add(strip);
     }
 
-    // Modern sleek dual-port charging column + canopy
     const pillar = new THREE.Mesh(
       new THREE.BoxGeometry(0.68, 1.95, 0.46),
-      new THREE.MeshStandardMaterial({ color: 0x0284c7, metalness: 0.3, roughness: 0.3 })
+      new THREE.MeshPhysicalMaterial({ color: 0x0284c7, metalness: 0.35, roughness: 0.25, clearcoat: 0.8 })
     );
     pillar.position.set(0, 1.05, -1.55);
     pillar.castShadow = true;
@@ -572,14 +694,14 @@ export class GridScene {
     this.interactables.push(pillar);
 
     const roof = new THREE.Mesh(
-      new THREE.BoxGeometry(5.6, 0.12, 2.2),
-      new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.55, roughness: 0.35 })
+      new THREE.BoxGeometry(5.8, 0.12, 2.3),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.6, roughness: 0.32 })
     );
     roof.position.set(0, 2.85, -1.1);
     roof.castShadow = true;
     this.chargerGroup.add(roof);
     for (const sx of [-2.4, 2.4]) {
-      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 2.85, 8), new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.6 }));
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 2.85, 8), new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.65 }));
       post.position.set(sx, 1.42, -1.85);
       this.chargerGroup.add(post);
     }
@@ -601,104 +723,105 @@ export class GridScene {
     }
   }
 
+  /**
+   * Aerodynamically sculpted clearcoat car (ExtrudeGeometry silhouette + 5-spoke alloy rims + LED light bars).
+   */
   _createCarMesh(type = 'ice') {
     const g = new THREE.Group();
     const isEv = type === 'ev';
-    const paint = isEv ? 0xe0f2fe : 0x4b5563;
-    const bodyMat = new THREE.MeshStandardMaterial({
-      color: paint,
+    const bodyMat = new THREE.MeshPhysicalMaterial({
+      color: isEv ? 0xdbeafe : 0x454f5e,
       metalness: 0.62,
-      roughness: 0.24,
+      roughness: 0.2,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.06,
     });
-    const glassMat = new THREE.MeshStandardMaterial({
-      color: 0x1e293b,
-      metalness: 0.85,
-      roughness: 0.08,
+    const glassMat = new THREE.MeshPhysicalMaterial({
+      color: 0x111827,
+      metalness: 0.25,
+      roughness: 0.06,
+      clearcoat: 1.0,
     });
 
-    // Lower sculpted chassis
-    const lower = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.52, 3.85), bodyMat);
-    lower.position.y = 0.52;
-    lower.castShadow = true;
-    g.add(lower);
+    // Side profile extruded across car width
+    const prof = new THREE.Shape();
+    prof.moveTo(-1.95, 0.26);
+    prof.lineTo(1.92, 0.26);
+    prof.lineTo(1.98, 0.52);
+    prof.lineTo(1.62, 0.72);
+    prof.lineTo(0.88, 0.78);
+    prof.lineTo(0.32, 1.24);
+    prof.lineTo(-0.88, 1.24);
+    prof.lineTo(-1.55, 0.82);
+    prof.lineTo(-1.92, 0.72);
+    prof.closePath();
 
-    // Tapered cabin greenhouse
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.48, 1.78), bodyMat);
-    roof.position.set(0, 1.0, -0.2);
-    roof.castShadow = true;
-    g.add(roof);
+    const carGeo = new THREE.ExtrudeGeometry(prof, { depth: 1.72, bevelEnabled: true, bevelThickness: 0.07, bevelSize: 0.05, bevelSegments: 2 });
+    carGeo.rotateY(Math.PI / 2);
+    carGeo.translate(-0.86, 0, 0);
+    const body = new THREE.Mesh(carGeo, bodyMat);
+    body.castShadow = true;
+    body.receiveShadow = true;
+    g.add(body);
 
-    // Sloped windshield & rear glass
-    const wind = new THREE.Mesh(new THREE.PlaneGeometry(1.42, 0.62), glassMat);
-    wind.position.set(0, 0.98, 0.82);
-    wind.rotation.x = -0.68;
+    // Greenhouse tinted glass wraps
+    const wind = new THREE.Mesh(new THREE.PlaneGeometry(1.52, 0.68), glassMat);
+    wind.position.set(0, 1.03, 0.63);
+    wind.rotation.x = -0.82;
     g.add(wind);
 
-    const rearW = new THREE.Mesh(new THREE.PlaneGeometry(1.42, 0.56), glassMat);
-    rearW.position.set(0, 0.98, -1.2);
-    rearW.rotation.x = Math.PI + 0.62;
+    const rearW = new THREE.Mesh(new THREE.PlaneGeometry(1.48, 0.62), glassMat);
+    rearW.position.set(0, 1.05, -1.24);
+    rearW.rotation.x = Math.PI + 0.92;
     g.add(rearW);
 
-    // Side window strips
-    for (const sx of [-0.75, 0.75]) {
-      const sw = new THREE.Mesh(new THREE.PlaneGeometry(1.56, 0.36), glassMat);
-      sw.position.set(sx, 1.02, -0.2);
+    for (const sx of [-0.93, 0.93]) {
+      const sw = new THREE.Mesh(new THREE.PlaneGeometry(1.48, 0.34), glassMat);
+      sw.position.set(sx, 1.03, -0.28);
       sw.rotation.y = sx > 0 ? Math.PI / 2 : -Math.PI / 2;
       g.add(sw);
     }
 
-    // Wheels with alloy rims
-    const tireGeo = new THREE.CylinderGeometry(0.32, 0.32, 0.24, 16).rotateZ(Math.PI / 2);
+    // Wheels with 5-spoke alloy rims & brake discs
+    const tireGeo = new THREE.CylinderGeometry(0.33, 0.33, 0.25, 18).rotateZ(Math.PI / 2);
     const tireMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.92 });
-    const rimGeo = new THREE.CylinderGeometry(0.18, 0.18, 0.26, 12).rotateZ(Math.PI / 2);
-    const rimMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.85, roughness: 0.22 });
-    for (const [wx, wz] of [[-0.86, 1.18], [0.86, 1.18], [-0.86, -1.18], [0.86, -1.18]]) {
+    const rimGeo = new THREE.CylinderGeometry(0.2, 0.2, 0.27, 14).rotateZ(Math.PI / 2);
+    const rimMat = new THREE.MeshStandardMaterial({ color: 0xd1d5db, metalness: 0.9, roughness: 0.2 });
+    for (const [wx, wz] of [[-0.88, 1.2], [0.88, 1.2], [-0.88, -1.22], [0.88, -1.22]]) {
       const w = new THREE.Mesh(tireGeo, tireMat);
-      w.position.set(wx, 0.32, wz);
+      w.position.set(wx, 0.33, wz);
       g.add(w);
       const r = new THREE.Mesh(rimGeo, rimMat);
-      r.position.set(wx, 0.32, wz);
+      r.position.set(wx, 0.33, wz);
       g.add(r);
     }
 
-    // Headlights & taillights
-    const hlMat = new THREE.MeshBasicMaterial({ color: isEv ? 0xe0f2fe : 0xfef3c7 });
-    const tlMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
-    for (const lx of [-0.62, 0.62]) {
-      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.12, 0.05), hlMat);
-      hl.position.set(lx, 0.62, 1.94);
-      g.add(hl);
-      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.12, 0.05), tlMat);
-      tl.position.set(lx, 0.64, -1.94);
-      g.add(tl);
-    }
+    // HDR LED light bars (bloom softly at dusk)
+    const hlMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.4, 1.5, 1.7), toneMapped: false });
+    const tlMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.8, 0.15, 0.15), toneMapped: false });
+    const frontBar = new THREE.Mesh(new THREE.BoxGeometry(isEv ? 1.56 : 0.95, 0.075, 0.05), hlMat);
+    frontBar.position.set(0, 0.62, 2.02);
+    g.add(frontBar);
+    const rearBar = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.075, 0.05), tlMat);
+    rearBar.position.set(0, 0.66, -1.96);
+    g.add(rearBar);
 
     if (isEv) {
-      // Glowing cyan EV trim strip + green E-plate badge
-      const strip = new THREE.Mesh(
-        new THREE.BoxGeometry(1.1, 0.05, 0.04),
-        new THREE.MeshBasicMaterial({ color: 0x06b6d4 })
-      );
-      strip.position.set(0, 0.48, 1.94);
-      g.add(strip);
-      const badge = new THREE.Mesh(
-        new THREE.BoxGeometry(0.56, 0.15, 0.04),
-        new THREE.MeshBasicMaterial({ color: 0x22c55e })
-      );
-      badge.position.set(0, 0.38, 1.94);
+      const badge = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.15, 0.04), new THREE.MeshBasicMaterial({ color: 0x22c55e }));
+      badge.position.set(0, 0.41, 2.02);
       g.add(badge);
     } else {
       const grill = new THREE.Mesh(
-        new THREE.BoxGeometry(0.75, 0.22, 0.05),
-        new THREE.MeshStandardMaterial({ color: 0x1f2937, metalness: 0.7 })
+        new THREE.BoxGeometry(0.84, 0.22, 0.05),
+        new THREE.MeshStandardMaterial({ color: 0x1e242d, metalness: 0.72, roughness: 0.3 })
       );
-      grill.position.set(0, 0.48, 1.94);
+      grill.position.set(0, 0.45, 2.02);
       g.add(grill);
       const pipe = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.06, 0.06, 0.26, 8).rotateX(Math.PI / 2),
-        new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.85 })
+        new THREE.CylinderGeometry(0.06, 0.06, 0.24, 10).rotateX(Math.PI / 2),
+        new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.9 })
       );
-      pipe.position.set(-0.5, 0.28, -1.98);
+      pipe.position.set(-0.5, 0.26, -2.02);
       g.add(pipe);
     }
     return g;
@@ -721,47 +844,69 @@ export class GridScene {
     }
   }
 
+  /**
+   * Botanical multi-branched trees with layered natural foliage clusters & subtle wind sway.
+   */
   _buildTreesAndLamps() {
-    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c3d28, roughness: 0.95 });
-    const leafShades = [0x2f6a34, 0x3a7d3c, 0x25592b, 0x458b42];
+    const barkMat = new THREE.MeshStandardMaterial({ color: 0x543825, roughness: 0.96 });
+    const leafShades = [0x2d6632, 0x3b7f3e, 0x245529, 0x489144];
     const treeSpecs = [
-      [-23.5, 10.2, 1.15],
-      [-9.2, 10.4, 1.0],
-      [5.4, -10.5, 1.12],
-      [20.2, 10.2, 1.05],
-      [-9.0, -11.0, 0.95],
-      [23.2, -10.8, 1.08],
-      [-28.5, -1.0, 1.2],
-      [27.5, 7.5, 1.15],
-      [-27.5, 14.5, 1.25],
-      [4.5, 14.0, 1.1],
+      [-23.5, 10.2, 1.18],
+      [-9.2, 10.4, 1.02],
+      [5.4, -10.5, 1.14],
+      [20.2, 10.2, 1.06],
+      [-9.0, -11.0, 0.96],
+      [23.2, -10.8, 1.1],
+      [-28.5, -1.0, 1.24],
+      [27.5, 7.5, 1.16],
+      [-27.5, 14.5, 1.26],
+      [4.5, 14.0, 1.12],
     ];
     treeSpecs.forEach(([x, z, scale], idx) => {
       const tr = new THREE.Group();
       tr.position.set(x, 0, z);
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16 * scale, 0.28 * scale, 2.2 * scale, 8), trunkMat);
-      trunk.position.y = 1.1 * scale;
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.14 * scale, 0.3 * scale, 2.5 * scale, 8), barkMat);
+      trunk.position.y = 1.25 * scale;
       trunk.castShadow = true;
       tr.add(trunk);
 
-      const leafMat = new THREE.MeshStandardMaterial({ color: leafShades[idx % leafShades.length], roughness: 0.88 });
-      const offsets = [
-        [0, 3.05, 0, 1.55],
-        [-0.75, 2.65, 0.45, 1.08],
-        [0.72, 2.7, -0.35, 1.12],
-        [0.15, 3.65, 0.25, 0.98],
-      ];
-      for (const [ox, oy, oz, rad] of offsets) {
-        const crown = new THREE.Mesh(new THREE.IcosahedronGeometry(rad * scale, 1), leafMat);
-        crown.position.set(ox * scale, oy * scale, oz * scale);
-        crown.castShadow = true;
-        tr.add(crown);
+      // Branch stubs for realistic silhouette
+      for (let b = 0; b < 3; b++) {
+        const ang = (b * Math.PI * 2) / 3 + idx * 0.4;
+        const br = new THREE.Mesh(new THREE.CylinderGeometry(0.05 * scale, 0.1 * scale, 1.25 * scale, 6), barkMat);
+        br.position.set(Math.cos(ang) * 0.38 * scale, 2.3 * scale, Math.sin(ang) * 0.38 * scale);
+        br.rotation.z = -Math.cos(ang) * 0.55;
+        br.rotation.x = Math.sin(ang) * 0.55;
+        tr.add(br);
       }
+
+      const canopy = new THREE.Group();
+      canopy.position.y = 3.0 * scale;
+      const offsets = [
+        [0, 0.25, 0, 1.38],
+        [-0.85, -0.1, 0.45, 0.96],
+        [0.82, -0.05, -0.4, 1.02],
+        [0.2, 0.92, 0.22, 0.94],
+        [-0.45, 0.65, -0.58, 0.85],
+        [0.5, 0.48, 0.68, 0.82],
+        [0, -0.25, -0.78, 0.78],
+      ];
+      offsets.forEach(([ox, oy, oz, rad], ci) => {
+        const mat = new THREE.MeshStandardMaterial({
+          color: leafShades[(idx + ci) % leafShades.length],
+          roughness: 0.9,
+        });
+        const puff = new THREE.Mesh(new THREE.IcosahedronGeometry(rad * scale, 1), mat);
+        puff.position.set(ox * scale, oy * scale, oz * scale);
+        puff.castShadow = true;
+        canopy.add(puff);
+      });
+      tr.add(canopy);
+      this.treeCrowns.push({ mesh: canopy, phase: idx * 1.1 });
       this.root.add(tr);
     });
 
-    // Sleek modern streetlamps along sidewalk
-    const poleMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.65, roughness: 0.35 });
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.72, roughness: 0.3 });
     for (const lx of [-20, -6.5, 6.5, 19.5]) {
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.095, 5.2, 8), poleMat);
       pole.position.set(lx, 2.6, 3.65);
@@ -776,11 +921,7 @@ export class GridScene {
       head.position.set(lx, 5.12, 2.62);
       this.root.add(head);
 
-      const bulbMat = new THREE.MeshStandardMaterial({
-        color: 0xfef3c7,
-        emissive: 0xfbbf24,
-        emissiveIntensity: 0.0,
-      });
+      const bulbMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 0.92, 0.72), toneMapped: false });
       const bulb = new THREE.Mesh(new THREE.PlaneGeometry(0.26, 0.42).rotateX(Math.PI / 2), bulbMat);
       bulb.position.set(lx, 5.07, 2.62);
       this.root.add(bulb);
@@ -790,35 +931,28 @@ export class GridScene {
 
   _buildSelectionRing() {
     this.selectionRing = new THREE.Mesh(
-      new THREE.RingGeometry(2.7, 3.1, 40).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.85, side: THREE.DoubleSide })
+      new THREE.RingGeometry(2.7, 3.12, 42).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0.25, 1.15, 1.7), toneMapped: false, transparent: true, opacity: 0.85, side: THREE.DoubleSide })
     );
     this.selectionRing.position.y = 0.17;
     this.selectionRing.visible = false;
     this.root.add(this.selectionRing);
   }
 
+  setBadgesVisible(flag) {
+    for (const ho of this.houseObjects.values()) {
+      if (ho.badge) ho.badge.visible = Boolean(flag);
+    }
+  }
+
   setRadarMode(enabled) {
     this.radarEnabled = Boolean(enabled);
-    if (this.radarEnabled) {
-      this.roadMat.opacity = 0.22;
-      this.roadMat.depthWrite = false;
-      this.sidewalkMat.opacity = 0.26;
-      this.sidewalkMat.depthWrite = false;
-      this.grassMat.opacity = 0.34;
-      this.grassMat.depthWrite = false;
-      this.curbMat.opacity = 0.32;
-      this.curbMat.depthWrite = false;
-    } else {
-      this.roadMat.opacity = 1.0;
-      this.roadMat.depthWrite = true;
-      this.sidewalkMat.opacity = 1.0;
-      this.sidewalkMat.depthWrite = true;
-      this.grassMat.opacity = 1.0;
-      this.grassMat.depthWrite = true;
-      this.curbMat.opacity = 1.0;
-      this.curbMat.depthWrite = true;
-    }
+    const op = this.radarEnabled ? [0.22, 0.26, 0.34, 0.32] : [1.0, 1.0, 1.0, 1.0];
+    const dw = !this.radarEnabled;
+    this.roadMat.opacity = op[0]; this.roadMat.depthWrite = dw;
+    this.sidewalkMat.opacity = op[1]; this.sidewalkMat.depthWrite = dw;
+    this.grassMat.opacity = op[2]; this.grassMat.depthWrite = dw;
+    this.curbMat.opacity = op[3]; this.curbMat.depthWrite = dw;
   }
 
   setSelected(targetType, targetId) {
@@ -865,59 +999,23 @@ export class GridScene {
       if (drop) drop.position.x = ho.group.position.x;
     }
 
-    // Dynamic sky dome, sun angle, fog & warm evening window lighting
-    const h = Number(state.hour ?? 14);
-    const dayPhase = Math.max(0, Math.sin(((h - 6) / 12) * Math.PI));
-    const golden = Math.max(0, 1 - Math.abs(dayPhase - 0.28) * 2.8);
-    const isSummer = state.day_type === 'summer_sunday';
+    this._updateSkyAndIbl(Number(state.hour ?? 14), state.day_type);
 
-    const topCol = new THREE.Color(0x0c1a36).lerp(
-      new THREE.Color(isSummer ? 0x2f78d6 : 0x4b7bb0),
-      Math.pow(dayPhase, 0.6)
-    );
-    const horCol = new THREE.Color(0x1f3154)
-      .lerp(new THREE.Color(isSummer ? 0xd8ecff : 0xc6dcf0), Math.pow(dayPhase, 0.55))
-      .lerp(new THREE.Color(0xfbbf88), golden * 0.52);
-
-    this.skyUniforms.topColor.value.copy(topCol);
-    this.skyUniforms.horizonColor.value.copy(horCol);
-    this.scene.fog.color.copy(horCol);
-
-    this.sunLight.intensity = 0.28 + dayPhase * (isSummer ? 1.9 : 1.35);
-    this.sunLight.color.set(golden > 0.35 ? 0xffd29d : 0xfff7e6);
-    const sunAngle = ((h - 6) / 12) * Math.PI;
-    this.sunLight.position.set(Math.cos(sunAngle) * 34, Math.max(8, Math.sin(sunAngle) * 36), 22);
-    this.hemiLight.intensity = 0.32 + dayPhase * 0.68;
-
-    const nightFactor = dayPhase < 0.28 ? Math.min(1, (0.28 - dayPhase) / 0.28) : 0;
-    for (const lamp of this.lamps) {
-      lamp.emissiveIntensity = nightFactor * 2.2;
-    }
-    for (const pl of this.porchLights) {
-      pl.emissiveIntensity = 0.15 + nightFactor * 1.6;
-    }
-    for (const gm of this.glassMats) {
-      gm.emissiveIntensity = nightFactor * 0.95;
-    }
-
-    // Substation visuals
-    this.rontLed.material.color.setHex(state.trafo.ront_enabled ? 0x38bdf8 : 0x475569);
-    const trHex = statusColorHex(snap.trafo.status);
-    this.trafoBeaconMat.color.setHex(trHex);
-    this.trafoBeaconMat.emissive.setHex(trHex);
+    this.rontLed.material.color.set(state.trafo.ront_enabled ? new THREE.Color(0.2, 1.1, 1.65) : new THREE.Color(0x475569));
     this.warnBeacons[0].status = snap.trafo.status;
+    if (snap.trafo.status === 'warning') this.trafoBeaconMat.color.setRGB(1.5, 0.9, 0.1);
+    else if (snap.trafo.status === 'ok') this.trafoBeaconMat.color.setRGB(0.2, 1.15, 0.45);
 
-    // Houses assets
     let fanIdx = 0;
     for (const hCfg of state.houses) {
       const ho = this.houseObjects.get(hCfg.id);
       if (!ho) continue;
       ho.pvGroup.visible = hCfg.pv_kwp > 0;
-      const maxP = ho.pvGroup.children.length;
+      const panelMeshes = ho.pvGroup.children.filter((ch) => ch.isMesh && ch.geometry?.parameters?.depth > 1.0);
+      const maxP = panelMeshes.length;
       const pvVisibleCount = hCfg.pv_kwp >= 20 ? maxP : hCfg.pv_kwp >= 10 ? Math.max(3, Math.floor(maxP * 0.6)) : 0;
-      ho.pvGroup.children.forEach((p, idx) => {
-        p.visible = idx < pvVisibleCount;
-      });
+      panelMeshes.forEach((p, idx) => { p.visible = idx < pvVisibleCount; });
+
       ho.hpGroup.visible = hCfg.heat_pump_kw > 0;
       ho.flexRing.visible = hCfg.hp_flex_14a && hCfg.heat_pump_kw > 0;
       if (this.fans[fanIdx]) this.fans[fanIdx].active = hCfg.heat_pump_kw > 0;
@@ -931,7 +1029,7 @@ export class GridScene {
       ho.iceCar.visible = !isEv;
       ho.evCar.visible = isEv;
       ho.chargeCable.visible = isEv && hCfg.wallbox_kw > 0;
-      ho.wbLedMat.color.setHex(isEv ? 0x38bdf8 : 0x22c55e);
+      ho.wbLedMat.color.set(isEv ? new THREE.Color(0.2, 1.1, 1.7) : new THREE.Color(0.2, 1.15, 0.45));
     }
 
     this.pubEvMeshes.forEach((m, idx) => {
@@ -941,17 +1039,16 @@ export class GridScene {
     for (const [lid, lo] of this.lineObjects.entries()) {
       const ld = snap.lines[lid];
       if (!ld) continue;
-      const hex = statusColorHex(ld.status);
-      lo.mat.color.setHex(hex);
-      lo.mat.emissive.setHex(hex);
-      lo.mat.emissiveIntensity = this.radarEnabled ? 0.78 : 0.42;
+      if (ld.status === 'critical') lo.mat.color.setRGB(1.85, 0.22, 0.22);
+      else if (ld.status === 'warning') lo.mat.color.setRGB(1.55, 0.92, 0.1);
+      else lo.mat.color.setRGB(0.2, 1.1, 0.45);
       const radScale = ld.cable_type === 'NAYY_4x240' ? 1.55 : 1.0;
       lo.mesh.scale.set(1, radScale, radScale);
       for (const fp of this.flowParticles) {
         if (fp.segId === lid) {
           fp.dir = ld.flow_direction === 'reverse' ? -1 : 1;
           fp.speed = Math.max(0.08, Math.min(0.65, (ld.load_pct / 100) * 0.48));
-          fp.mesh.material.color.setHex(ld.flow_direction === 'reverse' ? 0xfde047 : 0x67e8f9);
+          fp.mesh.material.color.set(ld.flow_direction === 'reverse' ? new THREE.Color(1.7, 1.45, 0.3) : new THREE.Color(0.35, 1.4, 1.75));
         }
       }
     }
@@ -1007,15 +1104,23 @@ export class GridScene {
     for (const f of this.fans) {
       if (f.active) f.mesh.rotation.z += dt * 7.5;
     }
+    for (const r of this.windRotors) {
+      r.rotation.z -= dt * 0.42;
+    }
+    for (const tc of this.treeCrowns) {
+      tc.mesh.rotation.z = Math.sin(this.timeSec * 0.75 + tc.phase) * 0.014;
+    }
+    for (const c of this.clouds) {
+      c.position.x = c.userData.baseX + Math.sin(this.timeSec * 0.03) * 4;
+    }
     for (const b of this.warnBeacons) {
       if (b.status === 'critical') {
-        b.mat.emissiveIntensity = 0.5 + 0.9 * (0.5 + 0.5 * Math.sin(this.timeSec * 8.0));
-      } else {
-        b.mat.emissiveIntensity = 0.65;
+        const p = 0.7 + 1.3 * (0.5 + 0.5 * Math.sin(this.timeSec * 8.0));
+        b.mat.color.setRGB(p * 1.45, 0.16, 0.16);
       }
     }
     if (this.selectionRing.visible) {
-      this.selectionRing.material.opacity = 0.45 + 0.28 * Math.sin(this.timeSec * 4.0);
+      this.selectionRing.material.opacity = 0.45 + 0.3 * Math.sin(this.timeSec * 4.0);
     }
   }
 }

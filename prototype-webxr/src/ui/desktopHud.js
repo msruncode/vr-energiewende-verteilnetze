@@ -86,6 +86,7 @@ export class DesktopHud {
     const {
       lang, status, sessionId, userId, mode, role, participantsCount,
       state, sim, view, radarEnabled, selected, playing,
+      ultraGfx, soundEnabled, badgesVisible, baseline,
     } = appState;
     const de = lang !== 'en';
 
@@ -111,6 +112,9 @@ export class DesktopHud {
           <option value="lecturer" ${role === 'lecturer' ? 'selected' : ''}>${t(lang, 'roleLecturer')}</option>
         </select>
         <button type="button" class="btn btn-sm" id="btn-sessions">${t(lang, 'sessionsBtn')}</button>
+        <button type="button" class="btn btn-sm ${ultraGfx ? 'btn-active' : ''}" id="btn-gfx">${ultraGfx ? t(lang, 'gfxUltra') : t(lang, 'gfxFast')}</button>
+        <button type="button" class="btn btn-sm ${soundEnabled ? 'btn-active' : ''}" id="btn-sound">${soundEnabled ? t(lang, 'soundOn') : t(lang, 'soundOff')}</button>
+        <button type="button" class="btn btn-sm ${badgesVisible ? 'btn-active' : ''}" id="btn-badges">${badgesVisible ? t(lang, 'badgesOn') : t(lang, 'badgesOff')}</button>
         <button type="button" class="btn btn-sm" id="btn-lang">${de ? 'DE / EN' : 'EN / DE'}</button>
         <button type="button" class="btn btn-sm" id="btn-tutorial">${t(lang, 'tutorial')}</button>
         <button type="button" class="btn btn-sm btn-danger" id="btn-pause">${t(lang, 'pauseBtn')}</button>
@@ -121,6 +125,9 @@ export class DesktopHud {
     this.topbar.querySelector('#sel-mode').addEventListener('change', (e) => this.callbacks.onModeChange(e.target.value));
     this.topbar.querySelector('#sel-role').addEventListener('change', (e) => this.callbacks.onRoleChange(e.target.value));
     this.topbar.querySelector('#btn-sessions').addEventListener('click', () => this.callbacks.onOpenSessions());
+    this.topbar.querySelector('#btn-gfx').addEventListener('click', () => this.callbacks.onToggleGfx());
+    this.topbar.querySelector('#btn-sound').addEventListener('click', () => this.callbacks.onToggleSound());
+    this.topbar.querySelector('#btn-badges').addEventListener('click', () => this.callbacks.onToggleBadges());
     this.topbar.querySelector('#btn-lang').addEventListener('click', () => this.callbacks.onToggleLang());
     this.topbar.querySelector('#btn-tutorial').addEventListener('click', () => this.callbacks.onOpenTutorial());
     this.topbar.querySelector('#btn-pause').addEventListener('click', () => this.callbacks.onPause());
@@ -147,6 +154,14 @@ export class DesktopHud {
         <div class="grid-2">
           <button type="button" class="btn btn-sm ${state?.density === 'urban' ? 'btn-active' : ''}" id="btn-urban">${t(lang, 'urban')}</button>
           <button type="button" class="btn btn-sm ${state?.density === 'rural' ? 'btn-active' : ''}" id="btn-rural">${t(lang, 'rural')}</button>
+        </div>
+        <div class="field-row">
+          <label for="sel-climate">${t(lang, 'climateLabel')}</label>
+          <select class="select-compact" id="sel-climate">
+            <option value="rheinland" ${(state?.climate_region || 'rheinland') === 'rheinland' ? 'selected' : ''}>${t(lang, 'climateRhein')}</option>
+            <option value="mittelgebirge" ${state?.climate_region === 'mittelgebirge' ? 'selected' : ''}>${t(lang, 'climateMittel')}</option>
+            <option value="sued" ${state?.climate_region === 'sued' ? 'selected' : ''}>${t(lang, 'climateSued')}</option>
+          </select>
         </div>
         <button type="button" class="btn ${radarEnabled ? 'btn-primary' : ''}" id="btn-radar">${radarEnabled ? t(lang, 'radarOn') : t(lang, 'radarOff')}</button>
         <div class="radar-legend">
@@ -179,6 +194,7 @@ export class DesktopHud {
     });
     this.leftPanel.querySelector('#btn-urban').addEventListener('click', () => this.callbacks.onPatch('grid', 'grid', { density: 'urban' }));
     this.leftPanel.querySelector('#btn-rural').addEventListener('click', () => this.callbacks.onPatch('grid', 'grid', { density: 'rural' }));
+    this.leftPanel.querySelector('#sel-climate').addEventListener('change', (e) => this.callbacks.onPatch('grid', 'grid', { climate_region: e.target.value }));
     this.leftPanel.querySelector('#btn-radar').addEventListener('click', () => this.callbacks.onToggleRadar());
     this.leftPanel.querySelector('#btn-demo-cable').addEventListener('click', () => {
       this.callbacks.onPatch('line', 'line_1', { cable_type: l1Is240 ? 'NAYY_4x150' : 'NAYY_4x240' });
@@ -225,6 +241,11 @@ export class DesktopHud {
         <h2 class="section-title">${t(lang, 'secEconomics')}</h2>
         <div class="grid-2" id="econ-grid"></div>
         <div class="grid-2">
+          <button type="button" class="btn btn-sm" id="btn-save-base">${t(lang, 'compareSave')}</button>
+          <button type="button" class="btn btn-sm" id="btn-clear-base" ${baseline ? '' : 'disabled'}>${t(lang, 'compareClear')}</button>
+        </div>
+        <div id="compare-box"></div>
+        <div class="grid-2">
           <button type="button" class="btn btn-sm btn-primary" id="btn-pdf">${t(lang, 'exportPdf')}</button>
           <button type="button" class="btn btn-sm" id="btn-xlsx">${t(lang, 'exportXlsx')}</button>
         </div>
@@ -233,6 +254,7 @@ export class DesktopHud {
 
     renderInspector(this.rightPanel.querySelector('#inspector-section'), {
       state,
+      sim,
       selected,
       lang,
       onPatch: this.callbacks.onPatch,
@@ -288,6 +310,17 @@ export class DesktopHud {
       });
     }
 
+    this.rightPanel.querySelector('#btn-save-base').addEventListener('click', () => this.callbacks.onSaveBaseline());
+    this.rightPanel.querySelector('#btn-clear-base').addEventListener('click', () => this.callbacks.onClearBaseline());
+    if (baseline && sim) {
+      const cb = this.rightPanel.querySelector('#compare-box');
+      const dLoad = (sim.gamification.kpis.max_line_load_pct - baseline.maxLoad).toFixed(1);
+      const dDu = (sim.gamification.kpis.max_abs_delta_u_pct - baseline.maxDu).toFixed(2);
+      const dCapex = Math.round(sim.economics.capex_grid_eur - baseline.capex);
+      const dScore = sim.gamification.score - baseline.score;
+      const fmt = (v, u) => `${Number(v) > 0 ? '+' : ''}${v}${u}`;
+      cb.innerHTML = `<div class="kpi-card" style="font-size:10.5px"><strong>${t(lang, 'compareTitle')}</strong><br>Max-Last: ${fmt(dLoad, '%')} · ΔU: ${fmt(dDu, '%')} · CAPEX: ${fmt(dCapex.toLocaleString('de-DE'), ' €')} · Score: ${fmt(dScore, '')}</div>`;
+    }
     this.rightPanel.querySelector('#btn-pdf').addEventListener('click', () => this.callbacks.onExport('pdf'));
     this.rightPanel.querySelector('#btn-xlsx').addEventListener('click', () => this.callbacks.onExport('xlsx'));
 

@@ -84,6 +84,25 @@ class TestGridPhysics(unittest.TestCase):
         self.assertTrue(uid.startswith("U-"))
         self.assertEqual(len(uid), 8)
 
+    def test_climate_region_and_house_timeseries(self) -> None:
+        st_m = create_default_state("urban", "winter_workday", 18, climate_region="mittelgebirge")
+        st_s = create_default_state("urban", "winter_workday", 18, climate_region="sued")
+        sim_m = simulate_grid(st_m)
+        sim_s = simulate_grid(st_s)
+        self.assertGreater(
+            sim_m["weekly_balance"]["hp_energy_kwh"],
+            sim_s["weekly_balance"]["hp_energy_kwh"],
+        )
+        self.assertEqual(len(sim_m["houses_timeseries_24h"]), 6)
+        self.assertEqual(len(sim_m["houses_timeseries_24h"]["house_1"]), 24)
+
+        st_sm = create_default_state("urban", "summer_sunday", 12, climate_region="mittelgebirge")
+        st_ss = create_default_state("urban", "summer_sunday", 12, climate_region="sued")
+        self.assertGreater(
+            simulate_grid(st_ss)["weekly_balance"]["pv_generation_kwh"],
+            simulate_grid(st_sm)["weekly_balance"]["pv_generation_kwh"],
+        )
+
 
 class TestExports(unittest.TestCase):
     def test_pdf_and_xlsx_exports(self) -> None:

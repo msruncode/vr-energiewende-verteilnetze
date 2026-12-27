@@ -1,20 +1,26 @@
 import './style.css';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+
 import { GridWebSocketClient } from './wsClient.js';
 import { GridScene } from './scene/gridScene.js';
 import { MeterNodes } from './scene/meterNodes.js';
 import { VrWorldPanel } from './scene/vrWorldPanel.js';
 import { VrControls } from './scene/vrControls.js';
+import { AudioEngine } from './scene/audioEngine.js';
 import { DesktopHud } from './ui/desktopHud.js';
 import { ModalManager } from './ui/modals.js';
 
 const VIEW_PRESETS = {
   overview: { rigPos: [0, 0, 0], camPos: [4, 24, 38], target: [-2, 1.5, -1] },
-  street: { rigPos: [0, 0, 0], camPos: [-11.5, 2.35, 3.0], target: [6.5, 2.5, -5.0] },
-  trafo: { rigPos: [-25, 0, -4.0], camPos: [-25, 1.75, -3.5], target: [-25.3, 1.4, -6.5] },
-  house1: { rigPos: [-16.2, 0, -6.6], camPos: [-16.2, 1.75, -6.6], target: [-16.2, 1.5, -10.8] },
+  street: { rigPos: [0, 0, 0], camPos: [-11.2, 2.35, 3.0], target: [7.5, 2.55, -5.2] },
+  trafo: { rigPos: [-25, 0, -4.0], camPos: [-25, 1.78, -2.5], target: [-25.1, 1.35, -6.8] },
+  house1: { rigPos: [-16.2, 0, -6.0], camPos: [-16.2, 1.75, -5.0], target: [-16.2, 1.45, -11.2] },
 };
 
 const urlParams = new URLSearchParams(window.location.search);
@@ -39,9 +45,12 @@ const appState = {
   selected: { targetType: 'house', targetId: 'house_1' },
   playing: false,
   paused: false,
+  ultraGfx: urlParams.get('gfx') !== 'fast',
+  soundEnabled: false,
+  badgesVisible: !hideHudParam,
+  baseline: null,
 };
 
-// Renderer + Scene + CameraRig (moving cameraRig cleanly works in both Desktop & Quest 3 VR)
 const canvas = document.getElementById('scene-canvas');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -49,19 +58,14 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.06;
+renderer.toneMappingExposure = 0.94;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.xr.enabled = true;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x0b1220);
-const pmrem = new THREE.PMREMGenerator(renderer);
-scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-scene.environmentIntensity = 0.45;
-
 const cameraRig = new THREE.Group();
 scene.add(cameraRig);
-const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 220);
+const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.1, 320);
 camera.position.set(...VIEW_PRESETS.overview.camPos);
 cameraRig.add(camera);
 
@@ -70,12 +74,43 @@ orbit.enableDamping = true;
 orbit.dampingFactor = 0.08;
 orbit.maxPolarAngle = Math.PI * 0.49;
 orbit.minDistance = 2.0;
-orbit.maxDistance = 75;
+orbit.maxDistance = 82;
 orbit.target.set(...VIEW_PRESETS.overview.target);
 orbit.update();
 
-const gridScene = new GridScene(scene);
+// 2026 Desktop Post-Processing Pipeline (MSAA -> Contact GTAO -> Selective HDR Bloom -> ACES Output)
+// Automatically bypassed in Meta Quest 3 immersive-vr for rock-solid 72-90 FPS stereo rendering.
+const w = window.innerWidth;
+const h = window.innerHeight;
+const renderTarget = new THREE.WebGLRenderTarget(w, h, {
+  type: THREE.HalfFloatType,
+  samples: 4,
+});
+const composer = new EffectComposer(renderer, renderTarget);
+composer.addPass(new RenderPass(scene, camera));
+
+const gtaoPass = new GTAOPass(scene, camera, w, h);
+gtaoPass.output = GTAOPass.OUTPUT.Default;
+gtaoPass.blendIntensity = 0.58;
+gtaoPass.updateGtaoMaterial({
+  radius: 0.72,
+  distanceExponent: 1.5,
+  thickness: 1.2,
+  scale: 1.0,
+  samples: 12,
+  distanceFallOff: 1.0,
+  screenSpaceRadius: false,
+});
+composer.addPass(gtaoPass);
+
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.14, 0.38, 1.22);
+composer.addPass(bloomPass);
+composer.addPass(new OutputPass());
+
+const gridScene = new GridScene(scene, renderer);
+if (hideHudParam) gridScene.setBadgesVisible(false);
 const meterNodes = new MeterNodes(scene);
+const audioEngine = new AudioEngine();
 
 let wsClient;
 let hud;
@@ -109,7 +144,7 @@ function setView(presetName) {
       cameraRig.position.set(-25, 0, -4.0);
       cameraRig.rotation.set(0, 0, 0);
     } else if (presetName === 'house1') {
-      cameraRig.position.set(-16, 0, -6.5);
+      cameraRig.position.set(-16.2, 0, -6.5);
       cameraRig.rotation.set(0, 0, 0);
     }
     vrPanel.placeInFrontOf(camera, 2.5);
@@ -120,6 +155,7 @@ function setView(presetName) {
     orbit.target.set(...preset.target);
     orbit.update();
   }
+  audioEngine.updateGrid(appState.sim, appState.view);
   refreshUi();
 }
 
@@ -129,18 +165,19 @@ function toggleRadar() {
   if (appState.state && appState.sim) {
     gridScene.applySnapshot(appState.state, appState.sim);
   }
+  audioEngine.playClick();
   refreshUi();
 }
 
 function openExport(kind) {
   const sid = encodeURIComponent(appState.sessionId);
-  const url = `/api/export/${kind}?session_id=${sid}&lang=${appState.lang}`;
-  window.open(url, '_blank', 'noopener');
+  window.open(`/api/export/${kind}?session_id=${sid}&lang=${appState.lang}`, '_blank', 'noopener');
 }
 
 function selectObject(targetType, targetId) {
   appState.selected = { targetType, targetId };
   gridScene.setSelected(targetType, targetId);
+  audioEngine.playClick();
   if (renderer.xr.isPresenting) {
     vrPanel.tab = 'object';
     vrPanel.setVisible(true, camera);
@@ -151,12 +188,9 @@ function selectObject(targetType, targetId) {
 vrPanel = new VrWorldPanel(scene, {
   onToggleRadar: toggleRadar,
   onSetView: setView,
-  onPatch: (type, id, changes) => wsClient.sendPatch(type, id, changes),
+  onPatch: (type, id, changes) => { audioEngine.playClick(); wsClient.sendPatch(type, id, changes); },
   onTime: (hour, dayType) => wsClient.sendTimeControl({ hour, dayType }),
-  onTogglePlay: () => {
-    appState.playing = !appState.playing;
-    refreshUi();
-  },
+  onTogglePlay: () => { appState.playing = !appState.playing; refreshUi(); },
   onToggleLang: () => {
     appState.lang = appState.lang === 'de' ? 'en' : 'de';
     if (appState.sim) meterNodes.applySnapshot(appState.sim, appState.lang);
@@ -165,6 +199,7 @@ vrPanel = new VrWorldPanel(scene, {
   onPause: () => {
     appState.paused = true;
     appState.playing = false;
+    audioEngine.setPaused(true);
     wsClient.sendPrivacyPause(true);
     modals.openPause(appState.lang);
   },
@@ -225,6 +260,7 @@ async function enterVr() {
 modals = new ModalManager({
   onResume: () => {
     appState.paused = false;
+    audioEngine.setPaused(false);
     wsClient.sendPrivacyPause(false);
     hud.showToast(appState.lang === 'en' ? 'Session resumed' : 'Sitzung fortgesetzt');
   },
@@ -232,17 +268,48 @@ modals = new ModalManager({
     appState.sessionId = sid;
     wsClient.switchSession(sid, 'multi', appState.role);
   },
+  onTutorialStep: (stepIdx) => {
+    // Guided 3D camera tours synchronized with the 7-step tutorial
+    if (stepIdx === 0) setView('overview');
+    else if (stepIdx === 1) setView('street');
+    else if (stepIdx === 2) setView('trafo');
+    else if (stepIdx === 3) { selectObject('house', 'house_1'); setView('house1'); }
+    else if (stepIdx === 4) setView('street');
+    else if (stepIdx === 5) { if (!appState.radarEnabled) toggleRadar(); setView('overview'); }
+    else if (stepIdx === 6) setView('overview');
+  },
 });
 
 hud = new DesktopHud({
   onSetView: setView,
   onToggleRadar: toggleRadar,
-  onPatch: (type, id, changes) => wsClient.sendPatch(type, id, changes),
+  onPatch: (type, id, changes) => { audioEngine.playClick(); wsClient.sendPatch(type, id, changes); },
   onTime: (hour, dayType) => wsClient.sendTimeControl({ hour, dayType }),
-  onTogglePlay: () => {
-    appState.playing = !appState.playing;
+  onTogglePlay: () => { appState.playing = !appState.playing; refreshUi(); },
+  onToggleGfx: () => { appState.ultraGfx = !appState.ultraGfx; audioEngine.playClick(); refreshUi(); },
+  onToggleSound: () => {
+    appState.soundEnabled = !appState.soundEnabled;
+    audioEngine.setEnabled(appState.soundEnabled);
+    audioEngine.updateGrid(appState.sim, appState.view);
     refreshUi();
   },
+  onToggleBadges: () => {
+    appState.badgesVisible = !appState.badgesVisible;
+    gridScene.setBadgesVisible(appState.badgesVisible);
+    refreshUi();
+  },
+  onSaveBaseline: () => {
+    if (!appState.sim) return;
+    appState.baseline = {
+      maxLoad: appState.sim.gamification.kpis.max_line_load_pct,
+      maxDu: appState.sim.gamification.kpis.max_abs_delta_u_pct,
+      capex: appState.sim.economics.capex_grid_eur,
+      score: appState.sim.gamification.score,
+    };
+    audioEngine.playClick();
+    refreshUi();
+  },
+  onClearBaseline: () => { appState.baseline = null; refreshUi(); },
   onToggleLang: () => {
     appState.lang = appState.lang === 'de' ? 'en' : 'de';
     if (appState.sim) meterNodes.applySnapshot(appState.sim, appState.lang);
@@ -264,6 +331,7 @@ hud = new DesktopHud({
   onPause: () => {
     appState.paused = true;
     appState.playing = false;
+    audioEngine.setPaused(true);
     wsClient.sendPrivacyPause(true);
     modals.openPause(appState.lang);
   },
@@ -272,7 +340,6 @@ hud = new DesktopHud({
   onExport: openExport,
 });
 
-// Check WebXR capability once
 if (navigator.xr) {
   navigator.xr.isSessionSupported('immersive-vr').then((ok) => {
     hud.setVrSupported(ok);
@@ -296,8 +363,8 @@ wsClient = new GridWebSocketClient({
     appState.participantsCount = (msg.participants || []).length || 1;
     gridScene.applySnapshot(msg.state, msg.simulation);
     meterNodes.applySnapshot(msg.simulation, appState.lang);
+    audioEngine.updateGrid(msg.simulation, appState.view);
 
-    // Apply optional demo/screenshot query parameters once after initial snapshot
     if (!appliedUrlParams && msg.reason === 'init_scenario') {
       appliedUrlParams = true;
       const vParam = urlParams.get('view');
@@ -328,24 +395,15 @@ wsClient = new GridWebSocketClient({
     }
     refreshUi();
   },
-  onAvatars: (avatars) => {
-    gridScene.updateAvatars(avatars, appState.userId);
-  },
-  onSessionsList: (sessions) => {
-    modals.openSessions(sessions, appState.lang);
-  },
-  onError: (err) => {
-    hud.showToast(appState.lang === 'en' ? err.message_en : err.message_de, true);
-  },
+  onAvatars: (avatars) => gridScene.updateAvatars(avatars, appState.userId),
+  onSessionsList: (sessions) => modals.openSessions(sessions, appState.lang),
+  onError: (err) => hud.showToast(appState.lang === 'en' ? err.message_en : err.message_de, true),
 });
 
-// Desktop mouse raycast click selection
 const desktopRay = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
 let downPos = { x: 0, y: 0 };
-canvas.addEventListener('pointerdown', (e) => {
-  downPos = { x: e.clientX, y: e.clientY };
-});
+canvas.addEventListener('pointerdown', (e) => { downPos = { x: e.clientX, y: e.clientY }; });
 canvas.addEventListener('pointerup', (e) => {
   if (Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 6) return;
   if (renderer.xr.isPresenting) return;
@@ -359,7 +417,6 @@ canvas.addEventListener('pointerup', (e) => {
   }
 });
 
-// Keyboard shortcuts for quick demo evaluation
 window.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
   if (e.key.toLowerCase() === 'r') toggleRadar();
@@ -370,22 +427,21 @@ window.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
+  const nw = window.innerWidth;
+  const nh = window.innerHeight;
+  camera.aspect = nw / nh;
   camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setSize(nw, nh);
+  composer.setSize(nw, nh);
+  gtaoPass.setSize(nw, nh);
+  bloomPass.setSize(nw, nh);
 });
 
-// Initial render + connect + GDPR consent modal
-if (!hideHudParam) {
-  gridScene.setSelected('house', 'house_1');
-}
+if (!hideHudParam) gridScene.setSelected('house', 'house_1');
 refreshUi();
 wsClient.connect({ sessionId: 'DEMO-01', mode: 'multi', role: 'student', lang: 'de' });
-if (!noConsentParam) {
-  modals.openConsent('de');
-}
+if (!noConsentParam) modals.openConsent('de');
 
-// Animation loop (works smoothly in both Desktop and Quest 3 XR)
 let lastTime = performance.now();
 let playAccum = 0;
 let avatarAccum = 0;
@@ -399,7 +455,6 @@ renderer.setAnimationLoop((now) => {
   gridScene.tick(dt);
   meterNodes.tick(dt, camera);
 
-  // Automatic 24h time-lapse stepping
   if (appState.playing && !appState.paused && appState.state) {
     playAccum += dt;
     if (playAccum >= 0.85) {
@@ -409,7 +464,6 @@ renderer.setAnimationLoop((now) => {
     }
   }
 
-  // Throttled RAM-only multiplayer avatar pose update (10 Hz max, stopped in pause)
   if (!appState.paused && appState.mode === 'multi' && wsClient.connected) {
     avatarAccum += dt;
     if (avatarAccum >= 0.25) {
@@ -422,5 +476,9 @@ renderer.setAnimationLoop((now) => {
     }
   }
 
-  renderer.render(scene, camera);
+  if (appState.ultraGfx && !renderer.xr.isPresenting) {
+    composer.render();
+  } else {
+    renderer.render(scene, camera);
+  }
 });

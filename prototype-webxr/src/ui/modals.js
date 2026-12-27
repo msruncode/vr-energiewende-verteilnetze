@@ -79,12 +79,23 @@ export class ModalManager {
         <button type="button" class="btn btn-primary" id="tut-next" autofocus>${this.tutorialIdx === steps.length - 1 ? t(lang, 'finishBtn') : t(lang, 'nextBtn')}</button>
       </div>
     `;
-    el.querySelector('#tut-prev').addEventListener('click', () => this.openTutorial(lang, this.tutorialIdx - 1));
+    el.querySelector('#tut-prev').addEventListener('click', () => {
+      const next = this.tutorialIdx - 1;
+      this.callbacks.onTutorialStep?.(next);
+      this.openTutorial(lang, next);
+    });
     el.querySelector('#tut-next').addEventListener('click', () => {
       if (this.tutorialIdx >= steps.length - 1) this.tutorialDlg.close();
-      else this.openTutorial(lang, this.tutorialIdx + 1);
+      else {
+        const next = this.tutorialIdx + 1;
+        this.callbacks.onTutorialStep?.(next);
+        this.openTutorial(lang, next);
+      }
     });
-    if (!this.tutorialDlg.open) this.tutorialDlg.showModal();
+    if (!this.tutorialDlg.open) {
+      this.callbacks.onTutorialStep?.(this.tutorialIdx);
+      this.tutorialDlg.showModal();
+    }
   }
 
   openSessions(sessions = [], lang = 'de') {
