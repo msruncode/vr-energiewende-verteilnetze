@@ -1,5 +1,7 @@
 import { t } from '../i18n.js';
 import { renderInspector } from './inspector.js';
+import { MATH_ROOMS } from '../scene/mathSpaces.js';
+import { PC_LEVELS, PC_COMPONENTS, TRACE_STEPS } from '../scene/computerScene.js';
 
 function render24hSvg(sim, currentHour) {
   if (!sim || !sim.timeseries_24h) return '';
@@ -60,8 +62,11 @@ export class DesktopHud {
       lang, status, sessionId, userId, mode, role, participantsCount,
       state, sim, view, radarEnabled, selected, playing,
       ultraGfx, soundEnabled, badgesVisible, baseline,
+      world = 'grid', mathState = {}, mathTelemetry = [], mathAutoFly = false, pc = {},
     } = appState;
     const de = lang !== 'en';
+    const isMath = world.startsWith('math_');
+    const isPc = world === 'computer_lab';
 
     // Topbar
     const dotCls = status === 'connected' ? '' : status === 'connecting' ? 'warn' : 'offline';
@@ -106,12 +111,285 @@ export class DesktopHud {
     this.topbar.querySelector('#btn-pause').addEventListener('click', () => this.callbacks.onPause());
     this.topbar.querySelector('#btn-vr').addEventListener('click', () => this.callbacks.onEnterVr());
 
+    // Compact World Switcher shared across all modes
+    const switcherHtml = `
+      <section class="section">
+        <h2 class="section-title">${de ? 'VR-Welten' : 'VR Worlds'}</h2>
+        <div class="world-switcher">
+          <button type="button" class="btn btn-sm ${world === 'grid' ? 'btn-active' : ''}" data-world="grid">⚡ ${de ? 'Netz' : 'Grid'}</button>
+          <button type="button" class="btn btn-sm ${isMath ? 'btn-active' : ''}" data-world="${isMath ? world : 'math_house_1'}">🌀 ${de ? 'Mathe' : 'Math'}</button>
+          <button type="button" class="btn btn-sm ${isPc ? 'btn-active' : ''}" data-world="computer_lab">💻 PC</button>
+        </div>
+      </section>
+    `;
+
+    // === MODE 2: MATHEMATICAL INFINITE SPACES (7 Rooms + Multi-Control Experiment Lab) ===
+    if (isMath) {
+      const meta = MATH_ROOMS.find((r) => r.id === world) || MATH_ROOMS[0];
+      const st = mathState || meta.defaults || {};
+
+      const controlsHtml = (meta.controls || []).map((c) => {
+        const val = st[c.key];
+        if (c.type === 'buttons') {
+          return `
+            <div class="ctrl-group">
+              <span class="muted" style="font-size:10.5px">${de ? c.labelDe : c.labelEn}</span>
+              <div class="ctrl-btns">
+                ${c.options.map(([optVal, optLbl]) => `
+                  <button type="button" class="btn btn-sm ${String(val) === String(optVal) ? 'btn-active' : ''}" data-mctrl-btn="${c.key}" data-mval="${optVal}">${optLbl}</button>
+                `).join('')}
+              </div>
+            </div>
+          `;
+        }
+        return `
+          <div class="ctrl-group">
+            <label for="math-ctrl-${c.key}" class="muted" style="font-size:10.5px;display:flex;justify-content:space-between">
+              <span>${de ? c.labelDe : c.labelEn}</span>
+              <strong id="math-val-${c.key}" style="color:${meta.color}">${val}${c.unit || ''}</strong>
+            </label>
+            <input type="range" id="math-ctrl-${c.key}" data-mctrl-range="${c.key}" data-munit="${c.unit || ''}" min="${c.min}" max="${c.max}" step="${c.step}" value="${val}" />
+          </div>
+        `;
+      }).join('');
+
+      const presetsHtml = (meta.presets || []).map((p) => `
+        <button type="button" class="btn btn-sm" data-mpreset="${p.id}">${de ? p.labelDe : p.labelEn}</button>
+      `).join('');
+
+      const telemetryHtml = (mathTelemetry || []).map((item) => `
+        <div class="telemetry-row"><span>${item.label}</span><strong>${item.value}</strong></div>
+      `).join('');
+
+      this.leftPanel.innerHTML = `
+        ${switcherHtml}
+        <section class="section">
+          <h2 class="section-title">${de ? 'Mathe-Räume (H1–H6 + M7)' : 'Math Spaces (H1–H6 + M7)'}</h2>
+          <div class="room-list">
+            ${MATH_ROOMS.map((r) => `
+              <button type="button" class="btn btn-sm room-btn ${r.id === world ? 'btn-active' : ''}" data-world="${r.id}" style="border-left:3px solid ${r.color}">
+                <span><strong>${r.houseLabel}</strong> · ${de ? r.shortDe : r.shortEn}</span>
+                <span>→</span>
+              </button>
+            `).join('')}
+          </div>
+        </section>
+        <section class="section">
+          <h2 class="section-title">${de ? '🧪 Experimentier-Labor' : '🧪 Experiment Lab'}</h2>
+          <div class="preset-grid">${presetsHtml}</div>
+          ${controlsHtml}
+          <div class="telemetry-box" id="math-telemetry">${telemetryHtml}</div>
+          <div class="grid-2">
+            <button type="button" class="btn btn-sm ${mathAutoFly ? 'btn-primary' : ''}" id="btn-math-autofly">${mathAutoFly ? (de ? 'Autopilot: AN' : 'Auto-Fly: ON') : (de ? 'Autopilot: AUS' : 'Auto-Fly: OFF')}</button>
+            <button type="button" class="btn btn-sm" id="btn-math-resetcam">${de ? 'Kamera Reset' : 'Reset Cam'}</button>
+          </div>
+          <div class="muted" style="font-size:10px">${de ? 'Freiflug: WASD + Q/E + Shift + Maus · Quest 3: linker Stick 3D-Flug.' : 'Free-fly: WASD + Q/E + Shift + Mouse · Quest 3: left stick 3D.'}</div>
+        </section>
+      `;
+
+      this.rightPanel.innerHTML = `
+        <section class="section">
+          <h2 class="section-title" style="color:${meta.color}">${meta.houseLabel} · ${de ? meta.titleDe : meta.titleEn}</h2>
+          <div class="muted" style="font-size:10.5px">${meta.authorYear}</div>
+          <div class="formula-box" style="border-color:${meta.color}">${meta.formula}</div>
+        </section>
+        <section class="section">
+          <div class="edu-card goal">
+            <div class="edu-card-title" style="color:#7dd3fc">🎯 ${de ? 'Lernziel dieses Raums' : 'Learning Objective'}</div>
+            <p>${de ? meta.goalDe : meta.goalEn}</p>
+          </div>
+          <div class="edu-card">
+            <div class="edu-card-title" style="color:#38bdf8">${de ? '1 · Worum geht es & was siehst du?' : '1 · What is shown?'}</div>
+            <p class="edu-legend">${de ? meta.whatDe : meta.whatEn}</p>
+          </div>
+          <div class="edu-card try">
+            <div class="edu-card-title" style="color:#fcd34d">${de ? '2 · So verstehst & testest du es' : '2 · How to explore'}</div>
+            <p>${de ? meta.howDe : meta.howEn}</p>
+          </div>
+          <div class="edu-card everyday">
+            <div class="edu-card-title" style="color:#34d399">🌍 ${de ? 'Wo begegnet dir das im Alltag?' : 'Where is this in everyday life?'}</div>
+            <p>${de ? meta.everydayDe : meta.everydayEn}</p>
+          </div>
+          <div class="edu-card science">
+            <div class="edu-card-title" style="color:#c084fc">🔬 ${de ? 'Wissenschaftliches Problem' : 'Scientific Problem'}</div>
+            <p>${de ? meta.scienceDe : meta.scienceEn}</p>
+          </div>
+          <div class="edu-card aha">
+            <div class="edu-card-title" style="color:#fde047">💡 ${de ? 'Merksatz' : 'Key Takeaway'}</div>
+            <p>${de ? meta.ahaDe : meta.ahaEn}</p>
+          </div>
+        </section>
+        <section class="section">
+          <button type="button" class="btn btn-primary" data-world="grid">⚡ ${de ? 'Zurück zum Verteilnetz' : 'Back to Energy Grid'}</button>
+        </section>
+      `;
+
+      this.timelineBar.innerHTML = `
+        <span class="pill" style="border-color:${meta.color};color:${meta.color}">🌀 ${meta.houseLabel} · ${de ? meta.titleDe : meta.titleEn}</span>
+        <span class="muted" style="flex:1;text-align:center;font-family:monospace">${meta.formula}</span>
+        <span class="pill">${de ? 'Freiflug: WASD · Q/E · Maus' : 'Free-fly: WASD · Q/E · Mouse'}</span>
+      `;
+
+      this.leftPanel.querySelectorAll('[data-world]').forEach((b) => b.addEventListener('click', () => this.callbacks.onSetWorld(b.dataset.world)));
+      this.rightPanel.querySelectorAll('[data-world]').forEach((b) => b.addEventListener('click', () => this.callbacks.onSetWorld(b.dataset.world)));
+      this.leftPanel.querySelectorAll('[data-mpreset]').forEach((b) => {
+        b.addEventListener('click', () => this.callbacks.onMathPreset(b.dataset.mpreset));
+      });
+      this.leftPanel.querySelectorAll('[data-mctrl-btn]').forEach((b) => {
+        b.addEventListener('click', () => this.callbacks.onMathControl(b.dataset.mctrlBtn, b.dataset.mval, true));
+      });
+      this.leftPanel.querySelectorAll('[data-mctrl-range]').forEach((sl) => {
+        const key = sl.dataset.mctrlRange;
+        const unit = sl.dataset.munit || '';
+        const valEl = this.leftPanel.querySelector(`#math-val-${key}`);
+        sl.addEventListener('input', () => {
+          if (valEl) valEl.textContent = `${sl.value}${unit}`;
+          const nextTel = this.callbacks.onMathControl(key, Number(sl.value), false);
+          const telBox = this.leftPanel.querySelector('#math-telemetry');
+          if (telBox && Array.isArray(nextTel)) {
+            telBox.innerHTML = nextTel.map((it) => `<div class="telemetry-row"><span>${it.label}</span><strong>${it.value}</strong></div>`).join('');
+          }
+        });
+      });
+      this.leftPanel.querySelector('#btn-math-autofly').addEventListener('click', () => this.callbacks.onMathAutoFly());
+      this.leftPanel.querySelector('#btn-math-resetcam').addEventListener('click', () => this.callbacks.onMathResetCam());
+      return;
+    }
+
+    // === MODE 3: 5-LEVEL 3D COMPUTER ARCHITECTURE LAB ===
+    if (isPc) {
+      const comp = PC_COMPONENTS[pc.selectedId] || PC_COMPONENTS.ram;
+      const step = TRACE_STEPS[pc.traceStep || 0];
+      const nandOut = (pc.nandA && pc.nandB) ? 0 : 1;
+
+      this.leftPanel.innerHTML = `
+        ${switcherHtml}
+        <section class="section">
+          <h2 class="section-title">${de ? '5 Zoom-Ebenen (LoD)' : '5 Zoom Levels (LoD)'}</h2>
+          <div class="room-list">
+            ${PC_LEVELS.map((l) => `
+              <button type="button" class="btn btn-sm room-btn ${pc.level === l.id ? 'btn-active' : ''}" data-pclevel="${l.id}">
+                <span>${de ? l.titleDe : l.titleEn}</span>
+              </button>
+            `).join('')}
+          </div>
+        </section>
+        <section class="section">
+          <h2 class="section-title">${de ? 'Visualisierungs-Modi' : 'Visualization Modes'}</h2>
+          <button type="button" class="btn btn-sm ${pc.ihsRemoved ? 'btn-active' : ''}" id="btn-pc-ihs">${pc.ihsRemoved ? (de ? 'IHS Heatspreader: ABGENOMMEN' : 'IHS Heatspreader: REMOVED') : (de ? 'IHS Heatspreader: MONTIERT' : 'IHS Heatspreader: MOUNTED')}</button>
+          <button type="button" class="btn btn-sm ${pc.thermalMode ? 'btn-danger' : ''}" id="btn-pc-thermal">${pc.thermalMode ? (de ? 'Thermal & Dark-Silicon: AN' : 'Thermal & Dark Silicon: ON') : (de ? 'Thermal & Dark-Silicon: AUS' : 'Thermal & Dark Silicon: OFF')}</button>
+          <div class="muted" style="font-size:10px">${de ? 'Dynamische Schaltwärme: P = α·C·V²·f · Ungenutzte Kerne durch Clock/Power Gating abgedunkelt.' : 'Dynamic power: P = α·C·V²·f · Unused cores gated dark.'}</div>
+        </section>
+        <section class="section">
+          <h2 class="section-title">CMOS NAND · Y = ¬(A·B)</h2>
+          <div class="nand-grid">
+            <button type="button" class="btn btn-sm ${pc.nandA ? 'btn-active' : ''}" id="btn-nand-a">A = ${pc.nandA ? 1 : 0}</button>
+            <button type="button" class="btn btn-sm ${pc.nandB ? 'btn-active' : ''}" id="btn-nand-b">B = ${pc.nandB ? 1 : 0}</button>
+            <span class="pill ${nandOut ? 'ok' : ''}" style="justify-content:center">Y = ${nandOut}</span>
+          </div>
+        </section>
+        <section class="section">
+          <h2 class="section-title">${de ? 'Leitungs-Farbcodierung' : 'Wire Color Coding'}</h2>
+          <div class="wire-legend">
+            <span class="legend-item"><span class="swatch" style="background:#22d3ee"></span>${de ? 'Datenbus' : 'Data Bus'}</span>
+            <span class="legend-item"><span class="swatch" style="background:#f97316"></span>${de ? 'Steuerung' : 'Control'}</span>
+            <span class="legend-item"><span class="swatch" style="background:#a855f7"></span>Clock-Tree</span>
+            <span class="legend-item"><span class="swatch" style="background:#facc15"></span>VDD / <span style="color:#22c55e">GND</span></span>
+          </div>
+        </section>
+      `;
+
+      const sigs = step.signals;
+      const lvlMeta = PC_LEVELS.find((l) => l.id === pc.level) || PC_LEVELS[0];
+      this.rightPanel.innerHTML = `
+        <section class="section">
+          <h2 class="section-title">${de ? `🎯 Lernziel · Ebene ${lvlMeta.num}` : `🎯 Objective · Level ${lvlMeta.num}`}</h2>
+          <div class="edu-card goal">
+            <div class="edu-card-title" style="color:#7dd3fc">${de ? lvlMeta.titleDe : lvlMeta.titleEn}</div>
+            <p>${de ? lvlMeta.goalDe : lvlMeta.goalEn}</p>
+          </div>
+          <div class="edu-card">
+            <div class="edu-card-title" style="color:#38bdf8">${de ? 'Was wird hier gezeigt?' : 'What is shown here?'}</div>
+            <p>${de ? lvlMeta.whatDe : lvlMeta.whatEn}</p>
+          </div>
+          <div class="edu-card try">
+            <div class="edu-card-title" style="color:#fcd34d">${de ? '🧪 Probiere es aus' : '🧪 Try it yourself'}</div>
+            <p>${de ? lvlMeta.tryDe : lvlMeta.tryEn}</p>
+          </div>
+        </section>
+        <section class="section">
+          <h2 class="section-title">${de ? 'Bauteil-Inspektor (Klick in 3D)' : 'Component Inspector (Click 3D)'}</h2>
+          <div style="font-weight:700;font-size:13px;color:#7dd3fc">${de ? comp.nameDe : comp.nameEn}</div>
+          <div class="pill" style="align-self:flex-start;white-space:normal;line-height:1.25">${de ? `Ebene ${comp.level}` : `Level ${comp.level}`} · ${de ? comp.scaleDe : comp.scaleEn}</div>
+          <p class="muted" style="margin:0;line-height:1.4;color:#e2e8f0">${de ? comp.descDe : comp.descEn}</p>
+          ${(de ? comp.learnDe : comp.learnEn) ? `<div class="edu-card aha"><div class="edu-card-title" style="color:#fde047">💡 ${de ? 'Merksatz' : 'Key Takeaway'}</div><p>${de ? comp.learnDe : comp.learnEn}</p></div>` : ''}
+          <div class="muted" style="font-size:10.5px"><strong>${de ? 'Leitungen:' : 'Lines:'}</strong> ${comp.signals}</div>
+        </section>
+        <section class="section">
+          <h2 class="section-title">${de ? 'Aktive Steuersignale (Trace)' : 'Active Control Signals'}</h2>
+          <div class="sig-grid">
+            <div class="sig-badge ${sigs.RegWrite ? 'active' : ''}">RegWrite = ${sigs.RegWrite}</div>
+            <div class="sig-badge ${sigs.ALUSrc ? 'active' : ''}">ALUSrc = ${sigs.ALUSrc}</div>
+            <div class="sig-badge ${sigs.ALUOp !== 'IDLE' && sigs.ALUOp !== 'FETCH' ? 'active' : ''}">ALUOp = ${sigs.ALUOp}</div>
+            <div class="sig-badge ${sigs.MemWrite ? 'active' : ''}">MemWrite = ${sigs.MemWrite}</div>
+          </div>
+          <div class="edu-card">
+            <div class="edu-card-title" style="color:#fdba74">Step ${step.id + 1}/8 · ${de ? step.shortDe : step.shortEn}</div>
+            <p>${de ? step.descDe : step.descEn}</p>
+          </div>
+        </section>
+        <section class="section">
+          <h2 class="section-title">${de ? 'Speicher-Latenzhierarchie' : 'Latency Hierarchy'}</h2>
+          <table class="lat-table">
+            <tr><td>L1 Cache (64 KB)</td><td>~1 ns</td></tr>
+            <tr><td>L2 Cache (1 MB)</td><td>~3–4 ns</td></tr>
+            <tr><td>L3 Cache (32 MB, ~35 % Die)</td><td>~10–15 ns</td></tr>
+            <tr><td>DDR5 RAM (Parallel)</td><td>~50–80 ns</td></tr>
+          </table>
+        </section>
+        <section class="section">
+          <button type="button" class="btn btn-primary" data-world="grid">⚡ ${de ? 'Zurück zum Verteilnetz' : 'Back to Energy Grid'}</button>
+        </section>
+      `;
+
+      this.timelineBar.innerHTML = `
+        <button type="button" class="btn btn-sm btn-primary" id="btn-trace-play">${pc.tracePlaying ? '⏸ Pause' : '▶ A + B Trace'}</button>
+        <button type="button" class="btn btn-sm" id="btn-trace-prev">◀</button>
+        <button type="button" class="btn btn-sm" id="btn-trace-next">▶</button>
+        <div class="trace-steps" style="flex:1">
+          ${TRACE_STEPS.map((st) => `
+            <button type="button" class="trace-chip ${st.id === (pc.traceStep || 0) ? 'active' : ''}" data-step="${st.id}">${st.id + 1}. ${de ? st.shortDe : st.shortEn}</button>
+          `).join('')}
+        </div>
+        <label class="checkbox-row" style="font-size:10.5px;white-space:nowrap">
+          <input type="checkbox" id="chk-follow-trace" ${pc.followTrace ? 'checked' : ''} />
+          <span>${de ? 'Kamera folgt' : 'Follow cam'}</span>
+        </label>
+      `;
+
+      this.leftPanel.querySelectorAll('[data-world]').forEach((b) => b.addEventListener('click', () => this.callbacks.onSetWorld(b.dataset.world)));
+      this.rightPanel.querySelectorAll('[data-world]').forEach((b) => b.addEventListener('click', () => this.callbacks.onSetWorld(b.dataset.world)));
+      this.leftPanel.querySelectorAll('[data-pclevel]').forEach((b) => b.addEventListener('click', () => this.callbacks.onPcLevel(b.dataset.pclevel)));
+      this.leftPanel.querySelector('#btn-pc-ihs').addEventListener('click', () => this.callbacks.onPcToggleIhs());
+      this.leftPanel.querySelector('#btn-pc-thermal').addEventListener('click', () => this.callbacks.onPcToggleThermal());
+      this.leftPanel.querySelector('#btn-nand-a').addEventListener('click', () => this.callbacks.onPcToggleNand('a'));
+      this.leftPanel.querySelector('#btn-nand-b').addEventListener('click', () => this.callbacks.onPcToggleNand('b'));
+      this.timelineBar.querySelector('#btn-trace-play').addEventListener('click', () => this.callbacks.onPcTracePlay());
+      this.timelineBar.querySelector('#btn-trace-prev').addEventListener('click', () => this.callbacks.onPcTraceStep((pc.traceStep || 0) - 1));
+      this.timelineBar.querySelector('#btn-trace-next').addEventListener('click', () => this.callbacks.onPcTraceStep((pc.traceStep || 0) + 1));
+      this.timelineBar.querySelectorAll('[data-step]').forEach((b) => b.addEventListener('click', () => this.callbacks.onPcTraceStep(Number(b.dataset.step))));
+      this.timelineBar.querySelector('#chk-follow-trace').addEventListener('change', (e) => this.callbacks.onPcFollowTrace(e.target.checked));
+      return;
+    }
+
+    // === MODE 1: ENERGY DISTRIBUTION GRID (original HUD + World Switcher) ===
     // Left panel
     const l1Is240 = state?.lines?.[0]?.cable_type === 'NAYY_4x240';
     const h1IsEv = state?.houses?.[0]?.vehicle_type === 'ev';
     const gam = sim?.gamification;
 
     this.leftPanel.innerHTML = `
+      ${switcherHtml}
       <section class="section">
         <h2 class="section-title">${t(lang, 'secPerspective')}</h2>
         <div class="grid-2">
@@ -162,6 +440,9 @@ export class DesktopHud {
       </section>
     `;
 
+    this.leftPanel.querySelectorAll('[data-world]').forEach((b) => {
+      b.addEventListener('click', () => this.callbacks.onSetWorld(b.dataset.world));
+    });
     this.leftPanel.querySelectorAll('[data-view]').forEach((b) => {
       b.addEventListener('click', () => this.callbacks.onSetView(b.dataset.view));
     });
@@ -231,6 +512,7 @@ export class DesktopHud {
       selected,
       lang,
       onPatch: this.callbacks.onPatch,
+      onEnterWorld: this.callbacks.onSetWorld,
     });
 
     const nodesGrid = this.rightPanel.querySelector('#nodes-grid');

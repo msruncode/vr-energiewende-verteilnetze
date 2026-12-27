@@ -164,7 +164,127 @@ export class GridScene {
     this._buildPublicCharger();
     this._buildHouses();
     this._buildTreesAndLamps();
+    this._buildWorldPortals();
     this._buildSelectionRing();
+    this.savedFog = this.scene.fog;
+    this.envRT = null;
+    this.savedEnvIntensity = 0.6;
+  }
+
+  _buildWorldPortals() {
+    this.portalRings = [];
+    const mathColors = [0x38bdf8, 0xc084fc, 0x2dd4bf, 0xfbbf24, 0xfb7185, 0x34d399];
+    this.houseLayoutBase.forEach((cfg, idx) => {
+      const col = mathColors[idx % mathColors.length];
+      const pz = cfg.side < 0 ? cfg.z + cfg.d * 0.5 + 1.35 : cfg.z - cfg.d * 0.5 - 1.35;
+      const px = cfg.x + 1.45;
+      const pad = new THREE.Mesh(
+        new THREE.TorusGeometry(0.46, 0.055, 8, 28).rotateX(Math.PI / 2),
+        new THREE.MeshBasicMaterial({ color: col })
+      );
+      pad.position.set(px, 0.16, pz);
+      pad.userData = { targetType: 'portal', targetId: `math_${cfg.id}` };
+      this.root.add(pad);
+      this.interactables.push(pad);
+
+      const core = new THREE.Mesh(
+        new THREE.CircleGeometry(0.38, 24).rotateX(-Math.PI / 2),
+        new THREE.MeshBasicMaterial({
+          color: col,
+          transparent: true,
+          opacity: 0.28,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
+        })
+      );
+      core.position.set(px, 0.14, pz);
+      core.userData = { targetType: 'portal', targetId: `math_${cfg.id}` };
+      this.root.add(core);
+      this.interactables.push(core);
+
+      this.portalRings.push({ ring: pad, core, phase: idx * 0.9 });
+    });
+
+    // Computer Architecture Lab Portal Arch near Substation Plaza
+    const archGroup = new THREE.Group();
+    archGroup.position.set(-21.2, 0, 5.2);
+    const arch = new THREE.Mesh(
+      new THREE.TorusGeometry(1.15, 0.09, 10, 32, Math.PI),
+      new THREE.MeshBasicMaterial({ color: 0x22d3ee })
+    );
+    arch.position.y = 0.95;
+    arch.userData = { targetType: 'portal', targetId: 'computer_lab' };
+    archGroup.add(arch);
+    this.interactables.push(arch);
+
+    const disc = new THREE.Mesh(
+      new THREE.CircleGeometry(1.02, 24),
+      new THREE.MeshBasicMaterial({ color: 0x0284c7, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false })
+    );
+    disc.position.y = 1.05;
+    disc.userData = { targetType: 'portal', targetId: 'computer_lab' };
+    archGroup.add(disc);
+    this.interactables.push(disc);
+
+    const pillarMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.8, roughness: 0.3 });
+    [-1.15, 1.15].forEach((px) => {
+      const pil = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.05, 0.22), pillarMat);
+      pil.position.set(px, 0.52, 0);
+      archGroup.add(pil);
+    });
+    this.root.add(archGroup);
+    this.portalRings.push({ ring: arch, core: disc, phase: 4.2 });
+
+    // Mandelbrot Deep-Zoom & 3D Mandelbulb Portal Pad
+    const mbPad = new THREE.Mesh(
+      new THREE.TorusGeometry(0.55, 0.06, 8, 28).rotateX(Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0xf472b6 })
+    );
+    mbPad.position.set(-17.5, 0.16, 5.2);
+    mbPad.userData = { targetType: 'portal', targetId: 'math_mandelbrot' };
+    this.root.add(mbPad);
+    this.interactables.push(mbPad);
+
+    const mbCore = new THREE.Mesh(
+      new THREE.CircleGeometry(0.46, 24).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({
+        color: 0xf472b6,
+        transparent: true,
+        opacity: 0.3,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      })
+    );
+    mbCore.position.set(-17.5, 0.14, 5.2);
+    mbCore.userData = { targetType: 'portal', targetId: 'math_mandelbrot' };
+    this.root.add(mbCore);
+    this.interactables.push(mbCore);
+    this.portalRings.push({ ring: mbPad, core: mbCore, phase: 5.5 });
+  }
+
+  setVisible(flag) {
+    const show = Boolean(flag);
+    if (!show && this.root.visible) {
+      this.savedFog = this.scene.fog;
+    }
+    this.root.visible = show;
+    this.sky.visible = show;
+    if (this.horizon?.group) this.horizon.group.visible = show;
+    this.hemiLight.visible = show;
+    this.sunLight.visible = show;
+    this.fillLight.visible = show;
+    if (show) {
+      this.scene.fog = this.savedFog;
+      this.scene.environment = this.envRT ? this.envRT.texture : null;
+      this.scene.environmentIntensity = this.savedEnvIntensity;
+    } else {
+      this.scene.fog = null;
+      this.scene.environment = null;
+    }
   }
 
   _buildPhysicalSkyAndLights() {
@@ -270,14 +390,24 @@ export class GridScene {
     if (this.pmrem && this.lastIblKey !== iblKey) {
       this.lastIblKey = iblKey;
       const rt = this.pmrem.fromScene(this.skyEnvScene, 0.04);
-      if (this.scene.environment) this.scene.environment.dispose();
-      this.scene.environment = rt.texture;
-      this.scene.environmentIntensity = 0.34 + dayPhase * 0.28;
+      if (this.envRT) {
+        if (this.scene.environment === this.envRT.texture) this.scene.environment = null;
+        this.envRT.dispose();
+      }
+      this.envRT = rt;
+      this.savedEnvIntensity = 0.34 + dayPhase * 0.28;
+      if (this.root.visible) {
+        this.scene.environment = this.envRT.texture;
+        this.scene.environmentIntensity = this.savedEnvIntensity;
+      }
     }
 
     const fogCol = horCol.clone();
-    this.scene.fog.color.copy(fogCol);
-    this.scene.fog.density = isCyberDusk ? 0.0052 : 0.0036;
+    const targetFog = this.scene.fog || this.savedFog;
+    if (targetFog) {
+      targetFog.color.copy(fogCol);
+      targetFog.density = isCyberDusk ? 0.0052 : 0.0036;
+    }
 
     this.sunLight.position.copy(this.sunVec).multiplyScalar(42);
     this.sunLight.intensity = isCyberDusk ? 0.68 : 0.52 + dayPhase * (isSummer ? 1.85 : 1.25);
@@ -1158,6 +1288,7 @@ export class GridScene {
   }
 
   tick(dt) {
+    if (!this.root.visible) return;
     this.timeSec += dt;
     for (const fp of this.flowParticles) {
       fp.t = (fp.t + fp.dir * fp.speed * dt + 10) % 1;
@@ -1178,6 +1309,12 @@ export class GridScene {
       if (b.status === 'critical') {
         const p = 0.7 + 1.3 * (0.5 + 0.5 * Math.sin(this.timeSec * 8.0));
         b.mat.color.setRGB(p * 1.45, 0.16, 0.16);
+      }
+    }
+    if (this.portalRings) {
+      for (const pr of this.portalRings) {
+        const pulse = 0.22 + 0.14 * Math.sin(this.timeSec * 3.0 + pr.phase);
+        pr.core.material.opacity = pulse;
       }
     }
     if (this.selectionRing.visible) {

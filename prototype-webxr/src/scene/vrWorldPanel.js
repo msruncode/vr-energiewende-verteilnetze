@@ -15,6 +15,12 @@ export class VrWorldPanel {
     this.selected = { targetType: 'house', targetId: 'house_1' };
     this.radarEnabled = false;
     this.playing = false;
+    this.world = 'grid';
+    this.pcLevel = 'level1';
+    this.ihsRemoved = false;
+    this.thermalMode = false;
+    this.tracePlaying = false;
+    this.autoFly = false;
     this.buttons = [];
 
     this.canvas = document.createElement('canvas');
@@ -56,13 +62,19 @@ export class VrWorldPanel {
     this.render();
   }
 
-  update({ state, sim, lang, selected, radarEnabled, playing }) {
+  update({ state, sim, lang, selected, radarEnabled, playing, world, pcLevel, ihsRemoved, thermalMode, tracePlaying, autoFly }) {
     if (state) this.lastState = state;
     if (sim) this.lastSim = sim;
     if (lang) this.lang = lang;
     if (selected) this.selected = selected;
     if (radarEnabled !== undefined) this.radarEnabled = radarEnabled;
     if (playing !== undefined) this.playing = playing;
+    if (world !== undefined) this.world = world;
+    if (pcLevel !== undefined) this.pcLevel = pcLevel;
+    if (ihsRemoved !== undefined) this.ihsRemoved = ihsRemoved;
+    if (thermalMode !== undefined) this.thermalMode = thermalMode;
+    if (tracePlaying !== undefined) this.tracePlaying = tracePlaying;
+    if (autoFly !== undefined) this.autoFly = autoFly;
     if (this.visible) this.render();
   }
 
@@ -112,10 +124,11 @@ export class VrWorldPanel {
     ctx.textBaseline = 'middle';
     ctx.fillText(de ? 'VR-Leitstand · Energiewende Verteilnetz (Quest 3)' : 'VR Control Panel · Distribution Grid', 28, 42);
 
-    // Tab strip
-    this._btn(28, 76, 300, 56, de ? '1 · Demo & Netz' : '1 · Demo & Grid', () => { this.tab = 'demo'; this.render(); }, this.tab === 'demo' ? '#0284c7' : '#1e293b');
-    this._btn(342, 76, 310, 56, de ? '2 · Objekt & Anlagen' : '2 · Selected Object', () => { this.tab = 'object'; this.render(); }, this.tab === 'object' ? '#0284c7' : '#1e293b');
-    this._btn(666, 76, 330, 56, de ? '3 · Graphen & Missionen' : '3 · Charts & Missions', () => { this.tab = 'charts'; this.render(); }, this.tab === 'charts' ? '#0284c7' : '#1e293b');
+    // Tab strip (4 tabs: Demo, Object, Charts, Worlds/Math/PC)
+    this._btn(28, 76, 232, 56, de ? '1 · Netz' : '1 · Grid', () => { this.tab = 'demo'; this.render(); }, this.tab === 'demo' ? '#0284c7' : '#1e293b');
+    this._btn(272, 76, 232, 56, de ? '2 · Objekt' : '2 · Object', () => { this.tab = 'object'; this.render(); }, this.tab === 'object' ? '#0284c7' : '#1e293b');
+    this._btn(516, 76, 232, 56, de ? '3 · Graphen' : '3 · Charts', () => { this.tab = 'charts'; this.render(); }, this.tab === 'charts' ? '#0284c7' : '#1e293b');
+    this._btn(760, 76, 236, 56, de ? '4 · Mathe & PC' : '4 · Math & PC', () => { this.tab = 'worlds'; this.render(); }, this.tab === 'worlds' ? '#7c3aed' : '#1e293b', '#a855f7');
 
     const st = this.lastState;
     const sim = this.lastSim;
@@ -219,6 +232,49 @@ export class VrWorldPanel {
 
       this._btn(28, 562, 470, 56, de ? 'PDF-Report öffnen' : 'Open PDF Report', () => this.callbacks.onExport('pdf'), '#0284c7');
       this._btn(518, 562, 478, 56, de ? 'Excel (.xlsx) öffnen' : 'Open Excel (.xlsx)', () => this.callbacks.onExport('xlsx'), '#059669');
+    } else if (this.tab === 'worlds') {
+      this._btn(28, 152, 472, 62, de ? '⚡ Zurück zum Verteilnetz' : '⚡ Back to Energy Grid', () => this.callbacks.onSetWorld?.('grid'), this.world === 'grid' ? '#059669' : '#1e293b');
+      this._btn(520, 152, 476, 62, de ? '💻 Computer-Architektur (5 Ebenen)' : '💻 Computer Arch (5 Levels)', () => this.callbacks.onSetWorld?.('computer_lab'), this.world === 'computer_lab' ? '#0284c7' : '#1e293b', '#22d3ee');
+
+      const rooms = [
+        ['math_house_1', 'H1 · Hilbertraum ℓ²'],
+        ['math_house_2', 'H2 · Riemann ζ(s)'],
+        ['math_house_3', 'H3 · Hyperbolisch ℍ³'],
+        ['math_house_4', 'H4 · p-adisch ℚ_p'],
+        ['math_house_5', 'H5 · 4D Hopf S³→S²'],
+        ['math_house_6', 'H6 · Cantor & Menger'],
+        ['math_mandelbrot', 'M7 · Mandelbrot ∞'],
+      ];
+      rooms.forEach(([rid, lbl], idx) => {
+        const col = idx % 2;
+        const row = Math.floor(idx / 2);
+        const w = idx === 6 ? 964 : 472;
+        this._btn(
+          28 + col * 492,
+          224 + row * 60,
+          w,
+          50,
+          lbl,
+          () => this.callbacks.onSetWorld?.(rid),
+          this.world === rid ? '#7c3aed' : '#1e293b',
+          rid === 'math_mandelbrot' ? '#f472b6' : '#c084fc'
+        );
+      });
+
+      if (this.world.startsWith('math_')) {
+        this._btn(28, 476, 236, 62, this.autoFly ? 'Autopilot: AN' : 'Autopilot: AUS', () => this.callbacks.onMathAutoFly?.(), this.autoFly ? '#059669' : '#1e293b');
+        this._btn(276, 476, 224, 62, 'Param −', () => this.callbacks.onMathParamStep?.(-1));
+        this._btn(512, 476, 224, 62, 'Param +', () => this.callbacks.onMathParamStep?.(1));
+        this._btn(748, 476, 248, 62, 'Preset ▶', () => this.callbacks.onMathPresetNext?.(), '#7c3aed', '#f472b6');
+      } else if (this.world === 'computer_lab') {
+        ['level1', 'level2', 'level3', 'level4', 'level5'].forEach((lv, i) => {
+          this._btn(28 + i * 195, 464, 184, 58, `Ebene ${i + 1}`, () => this.callbacks.onPcLevel?.(lv), this.pcLevel === lv ? '#0284c7' : '#1e293b');
+        });
+        this._btn(28, 538, 232, 62, this.ihsRemoved ? 'IHS: Ab' : 'IHS: Drauf', () => this.callbacks.onPcToggleIhs?.());
+        this._btn(272, 538, 232, 62, this.thermalMode ? 'Thermal: AN' : 'Thermal: AUS', () => this.callbacks.onPcToggleThermal?.(), this.thermalMode ? '#b91c1c' : '#1e293b');
+        this._btn(516, 538, 232, 62, this.tracePlaying ? 'Trace: STOP' : 'Trace: PLAY', () => this.callbacks.onPcTracePlay?.(), '#0f766e');
+        this._btn(760, 538, 236, 62, 'Trace: Schritt ▶', () => this.callbacks.onPcTraceNext?.(), '#1d4ed8');
+      }
     }
 
     this.texture.needsUpdate = true;

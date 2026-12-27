@@ -2,15 +2,12 @@ import './style.css';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 
 import { GridWebSocketClient } from './wsClient.js';
 import { GridScene } from './scene/gridScene.js';
 import { MeterNodes } from './scene/meterNodes.js';
+import { MathSpacesScene, MATH_ROOMS } from './scene/mathSpaces.js';
+import { ComputerArchScene, PC_LEVELS, TRACE_STEPS } from './scene/computerScene.js';
 import { VrWorldPanel } from './scene/vrWorldPanel.js';
 import { VrControls } from './scene/vrControls.js';
 import { AudioEngine } from './scene/audioEngine.js';
@@ -50,6 +47,19 @@ const appState = {
   soundEnabled: false,
   badgesVisible: urlParams.get('labels') !== '0',
   baseline: null,
+  world: 'grid',
+  mathAutoFly: false,
+  pc: {
+    level: 'level1',
+    ihsRemoved: false,
+    thermalMode: false,
+    traceStep: 0,
+    tracePlaying: false,
+    followTrace: true,
+    nandA: 1,
+    nandB: 1,
+    selectedId: 'ram',
+  },
 };
 
 const canvas = document.getElementById('scene-canvas');
@@ -72,7 +82,7 @@ labelRenderer.setSize(window.innerWidth, window.innerHeight);
 const scene = new THREE.Scene();
 const cameraRig = new THREE.Group();
 scene.add(cameraRig);
-const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.1, 320);
+const camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.25, 320);
 camera.position.set(...VIEW_PRESETS.overview.camPos);
 cameraRig.add(camera);
 
@@ -85,40 +95,27 @@ orbit.maxDistance = 82;
 orbit.target.set(...VIEW_PRESETS.overview.target);
 orbit.update();
 
-// 2026 Desktop Post-Processing Pipeline (MSAA -> Contact GTAO -> Selective HDR Bloom -> ACES Output)
-// Automatically bypassed in Meta Quest 3 immersive-vr for rock-solid 72-90 FPS stereo rendering.
-const w = window.innerWidth;
-const h = window.innerHeight;
-const renderTarget = new THREE.WebGLRenderTarget(w, h, {
-  type: THREE.HalfFloatType,
-  samples: 4,
-});
-const composer = new EffectComposer(renderer, renderTarget);
-composer.addPass(new RenderPass(scene, camera));
-
-const gtaoPass = new GTAOPass(scene, camera, w, h);
-gtaoPass.output = GTAOPass.OUTPUT.Default;
-gtaoPass.blendIntensity = 0.58;
-gtaoPass.updateGtaoMaterial({
-  radius: 0.72,
-  distanceExponent: 1.5,
-  thickness: 1.2,
-  scale: 1.0,
-  samples: 12,
-  distanceFallOff: 1.0,
-  screenSpaceRadius: false,
-});
-composer.addPass(gtaoPass);
-
-const bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.14, 0.38, 1.22);
-composer.addPass(bloomPass);
-composer.addPass(new OutputPass());
-
 const gridScene = new GridScene(scene, renderer);
 gridScene.setBadgesVisible(!hideHudParam);
 const meterNodes = new MeterNodes(scene);
 meterNodes.setLabelsVisible(appState.badgesVisible);
+const mathSpaces = new MathSpacesScene(scene);
+mathSpaces.setLabelsVisible(appState.badgesVisible);
+const computerScene = new ComputerArchScene(scene);
+computerScene.setLabelsVisible(appState.badgesVisible);
 const audioEngine = new AudioEngine();
+
+function applyGraphicsQuality() {
+  const dpr = appState.ultraGfx ? Math.min(window.devicePixelRatio || 1, 2) : 1;
+  renderer.setPixelRatio(dpr);
+  renderer.shadowMap.enabled = appState.ultraGfx;
+  if (gridScene.sunLight) {
+    gridScene.sunLight.castShadow = appState.ultraGfx;
+  }
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  labelRenderer.setSize(window.innerWidth, window.innerHeight);
+}
+applyGraphicsQuality();
 
 let wsClient;
 let hud;
@@ -127,7 +124,10 @@ let vrPanel;
 let currentXrSession = null;
 
 function refreshUi() {
-  hud.render(appState);
+  const isMath = appState.world.startsWith('math_');
+  const mathState = isMath ? mathSpaces.getRoomState(appState.world) : {};
+  const mathTelemetry = isMath ? mathSpaces.getTelemetry(appState.world, appState.lang) : [];
+  hud.render({ ...appState, mathState, mathTelemetry });
   vrPanel.update({
     state: appState.state,
     sim: appState.sim,
@@ -135,7 +135,83 @@ function refreshUi() {
     selected: appState.selected,
     radarEnabled: appState.radarEnabled,
     playing: appState.playing,
+    world: appState.world,
+    pcLevel: appState.pc.level,
+    ihsRemoved: appState.pc.ihsRemoved,
+    thermalMode: appState.pc.thermalMode,
+    tracePlaying: appState.pc.tracePlaying,
+    autoFly: appState.mathAutoFly,
   });
+}
+
+function setWorld(worldId) {
+  appState.world = worldId;
+  const isGrid = worldId === 'grid';
+  const isMath = worldId.startsWith('math_');
+  const isPc = worldId === 'computer_lab';
+
+  gridScene.setVisible(isGrid);
+  meterNodes.setVisible(isGrid);
+  mathSpaces.setVisible(isMath);
+  computerScene.setVisible(isPc);
+
+  if (isGrid) {
+    orbit.maxPolarAngle = Math.PI * 0.49;
+    orbit.minDistance = 2.0;
+    orbit.maxDistance = 82;
+    scene.background = null;
+    setView(appState.view || 'overview');
+  } else if (isMath) {
+    mathSpaces.setActiveRoom(worldId);
+    const meta = mathSpaces.getRoomMeta(worldId);
+    orbit.maxPolarAngle = Math.PI * 0.96;
+    orbit.minDistance = 1.5;
+    orbit.maxDistance = 75;
+    scene.background = new THREE.Color(0x040712);
+    if (renderer.xr.isPresenting) {
+      cameraRig.position.set(meta.camPos[0], meta.camPos[1] - 1.5, meta.camPos[2]);
+      cameraRig.rotation.set(0, 0, 0);
+      vrPanel.placeInFrontOf(camera, 2.8);
+    } else {
+      cameraRig.position.set(0, 0, 0);
+      camera.position.set(...meta.camPos);
+      orbit.target.set(...meta.target);
+      orbit.update();
+    }
+  } else if (isPc) {
+    orbit.maxPolarAngle = Math.PI * 0.94;
+    orbit.minDistance = 0.8;
+    orbit.maxDistance = 60;
+    scene.background = new THREE.Color(0x050914);
+    computerScene.setLevel(appState.pc.level, camera, orbit, cameraRig, renderer.xr.isPresenting, false);
+    if (renderer.xr.isPresenting) vrPanel.placeInFrontOf(camera, 2.6);
+  }
+  audioEngine.playClick();
+  refreshUi();
+}
+
+function setPcLevel(levelId) {
+  appState.pc.level = levelId;
+  const lvl = PC_LEVELS.find((l) => l.id === levelId);
+  if (lvl && lvl.num >= 3) appState.pc.ihsRemoved = true;
+  computerScene.setLevel(levelId, camera, orbit, cameraRig, renderer.xr.isPresenting);
+  audioEngine.playClick();
+  refreshUi();
+}
+
+function setPcTraceStep(idx) {
+  computerScene.setTraceStep(idx);
+  appState.pc.traceStep = computerScene.traceStep;
+  appState.pc.selectedId = computerScene.selectedId;
+  if (appState.pc.followTrace) {
+    const step = TRACE_STEPS[appState.pc.traceStep];
+    if (step?.level) {
+      appState.pc.level = step.level;
+      if (PC_LEVELS.find((l) => l.id === step.level)?.num >= 3) appState.pc.ihsRemoved = true;
+      computerScene.setLevel(step.level, camera, orbit, cameraRig, renderer.xr.isPresenting);
+    }
+  }
+  refreshUi();
 }
 
 function setView(presetName) {
@@ -183,6 +259,17 @@ function openExport(kind) {
 }
 
 function selectObject(targetType, targetId) {
+  if (targetType === 'portal') {
+    setWorld(targetId);
+    return;
+  }
+  if (targetType === 'pc_component') {
+    appState.pc.selectedId = targetId;
+    computerScene.setSelected(targetId);
+    audioEngine.playClick();
+    refreshUi();
+    return;
+  }
   appState.selected = { targetType, targetId };
   gridScene.setSelected(targetType, targetId);
   audioEngine.playClick();
@@ -196,6 +283,46 @@ function selectObject(targetType, targetId) {
 vrPanel = new VrWorldPanel(scene, {
   onToggleRadar: toggleRadar,
   onSetView: setView,
+  onSetWorld: setWorld,
+  onMathAutoFly: () => {
+    appState.mathAutoFly = !appState.mathAutoFly;
+    mathSpaces.setAutoFly(appState.mathAutoFly);
+    refreshUi();
+  },
+  onMathParamStep: (dir) => {
+    const meta = mathSpaces.getRoomMeta(appState.world);
+    const firstRange = meta.controls.find((c) => c.type === 'range');
+    if (firstRange) {
+      const cur = mathSpaces.getParam(appState.world);
+      mathSpaces.setControl(firstRange.key, cur + dir * (firstRange.step || 1), appState.world);
+      refreshUi();
+    }
+  },
+  onMathPresetNext: () => {
+    const meta = mathSpaces.getRoomMeta(appState.world);
+    if (!meta.presets?.length) return;
+    const idx = ((meta._lastPresetIdx ?? -1) + 1) % meta.presets.length;
+    meta._lastPresetIdx = idx;
+    mathSpaces.applyPreset(meta.presets[idx].id, appState.world);
+    refreshUi();
+  },
+  onPcLevel: setPcLevel,
+  onPcToggleIhs: () => {
+    appState.pc.ihsRemoved = !appState.pc.ihsRemoved;
+    computerScene.setIhsRemoved(appState.pc.ihsRemoved);
+    refreshUi();
+  },
+  onPcToggleThermal: () => {
+    appState.pc.thermalMode = !appState.pc.thermalMode;
+    computerScene.setThermalMode(appState.pc.thermalMode);
+    refreshUi();
+  },
+  onPcTracePlay: () => {
+    appState.pc.tracePlaying = !appState.pc.tracePlaying;
+    computerScene.setTracePlaying(appState.pc.tracePlaying);
+    refreshUi();
+  },
+  onPcTraceNext: () => setPcTraceStep((appState.pc.traceStep || 0) + 1),
   onPatch: (type, id, changes) => { audioEngine.playClick(); wsClient.sendPatch(type, id, changes); },
   onTime: (hour, dayType) => wsClient.sendTimeControl({ hour, dayType }),
   onTogglePlay: () => { appState.playing = !appState.playing; refreshUi(); },
@@ -223,6 +350,8 @@ const vrControls = new VrControls({
   gridScene,
   vrPanel,
   onSelectObject: selectObject,
+  getInteractables: () => (appState.world === 'computer_lab' ? computerScene.interactables : appState.world === 'grid' ? gridScene.interactables : []),
+  isFlyMode: () => appState.world !== 'grid',
 });
 
 async function enterVr() {
@@ -290,11 +419,71 @@ modals = new ModalManager({
 
 hud = new DesktopHud({
   onSetView: setView,
+  onSetWorld: setWorld,
+  onMathControl: (key, val, rerender = true) => {
+    mathSpaces.setControl(key, val, appState.world);
+    if (rerender) {
+      audioEngine.playClick();
+      refreshUi();
+    }
+    return mathSpaces.getTelemetry(appState.world, appState.lang);
+  },
+  onMathPreset: (presetId) => {
+    mathSpaces.applyPreset(presetId, appState.world);
+    audioEngine.playClick();
+    refreshUi();
+  },
+  onMathAutoFly: () => {
+    appState.mathAutoFly = !appState.mathAutoFly;
+    mathSpaces.setAutoFly(appState.mathAutoFly);
+    refreshUi();
+  },
+  onMathResetCam: () => {
+    const meta = mathSpaces.getRoomMeta(appState.world);
+    camera.position.set(...meta.camPos);
+    orbit.target.set(...meta.target);
+    orbit.update();
+  },
+  onPcLevel: setPcLevel,
+  onPcToggleIhs: () => {
+    appState.pc.ihsRemoved = !appState.pc.ihsRemoved;
+    computerScene.setIhsRemoved(appState.pc.ihsRemoved);
+    audioEngine.playClick();
+    refreshUi();
+  },
+  onPcToggleThermal: () => {
+    appState.pc.thermalMode = !appState.pc.thermalMode;
+    computerScene.setThermalMode(appState.pc.thermalMode);
+    audioEngine.playClick();
+    refreshUi();
+  },
+  onPcToggleNand: (which) => {
+    if (which === 'a') appState.pc.nandA = appState.pc.nandA ? 0 : 1;
+    else appState.pc.nandB = appState.pc.nandB ? 0 : 1;
+    computerScene.setNandInputs(appState.pc.nandA, appState.pc.nandB);
+    audioEngine.playClick();
+    refreshUi();
+  },
+  onPcTracePlay: () => {
+    appState.pc.tracePlaying = !appState.pc.tracePlaying;
+    computerScene.setTracePlaying(appState.pc.tracePlaying);
+    refreshUi();
+  },
+  onPcTraceStep: setPcTraceStep,
+  onPcFollowTrace: (flag) => {
+    appState.pc.followTrace = Boolean(flag);
+    refreshUi();
+  },
   onToggleRadar: toggleRadar,
   onPatch: (type, id, changes) => { audioEngine.playClick(); wsClient.sendPatch(type, id, changes); },
   onTime: (hour, dayType) => wsClient.sendTimeControl({ hour, dayType }),
   onTogglePlay: () => { appState.playing = !appState.playing; refreshUi(); },
-  onToggleGfx: () => { appState.ultraGfx = !appState.ultraGfx; audioEngine.playClick(); refreshUi(); },
+  onToggleGfx: () => {
+    appState.ultraGfx = !appState.ultraGfx;
+    applyGraphicsQuality();
+    audioEngine.playClick();
+    refreshUi();
+  },
   onToggleSound: () => {
     appState.soundEnabled = !appState.soundEnabled;
     audioEngine.setEnabled(appState.soundEnabled);
@@ -305,6 +494,8 @@ hud = new DesktopHud({
     appState.badgesVisible = !appState.badgesVisible;
     gridScene.setBadgesVisible(appState.badgesVisible);
     meterNodes.setLabelsVisible(appState.badgesVisible);
+    mathSpaces.setLabelsVisible(appState.badgesVisible);
+    computerScene.setLabelsVisible(appState.badgesVisible);
     refreshUi();
   },
   onSaveBaseline: () => {
@@ -419,32 +610,41 @@ canvas.addEventListener('pointerup', (e) => {
   pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
   pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
   desktopRay.setFromCamera(pointer, camera);
-  const hits = desktopRay.intersectObjects(gridScene.interactables, false);
+  const targets = appState.world === 'computer_lab'
+    ? computerScene.interactables
+    : appState.world === 'grid'
+      ? gridScene.interactables
+      : [];
+  const hits = desktopRay.intersectObjects(targets, false);
   if (hits.length > 0) {
     const ud = hits[0].object.userData;
     if (ud?.targetType && ud?.targetId) selectObject(ud.targetType, ud.targetId);
   }
 });
 
+// Desktop Free-Flight keyboard state (WASD + Q/E + Shift) for Math Spaces & Computer Lab
+const keysHeld = new Set();
 window.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
-  if (e.key.toLowerCase() === 'r') toggleRadar();
-  if (e.key === '1') setView('overview');
-  if (e.key === '2') setView('street');
-  if (e.key === '3') setView('trafo');
-  if (e.key === '4') setView('house1');
+  keysHeld.add(e.key.toLowerCase());
+  if (appState.world === 'grid') {
+    if (e.key.toLowerCase() === 'r') toggleRadar();
+    if (e.key === '1') setView('overview');
+    if (e.key === '2') setView('street');
+    if (e.key === '3') setView('trafo');
+    if (e.key === '4') setView('house1');
+  } else if (appState.world === 'computer_lab') {
+    if (e.key >= '1' && e.key <= '5') setPcLevel(`level${e.key}`);
+  }
 });
+window.addEventListener('keyup', (e) => { keysHeld.delete(e.key.toLowerCase()); });
 
 window.addEventListener('resize', () => {
   const nw = window.innerWidth;
   const nh = window.innerHeight;
   camera.aspect = nw / nh;
   camera.updateProjectionMatrix();
-  renderer.setSize(nw, nh);
-  composer.setSize(nw, nh);
-  gtaoPass.setSize(nw, nh);
-  bloomPass.setSize(nw, nh);
-  labelRenderer.setSize(nw, nh);
+  applyGraphicsQuality();
 });
 
 if (!hideHudParam) gridScene.setSelected('house', 'house_1');
@@ -452,19 +652,70 @@ refreshUi();
 wsClient.connect({ sessionId: 'DEMO-01', mode: 'multi', role: 'student', lang: 'de' });
 if (!noConsentParam) modals.openConsent('de');
 
+// Deep-link URL support for Math Spaces & Computer Architecture Lab
+const worldParam = urlParams.get('world');
+if (worldParam && (worldParam === 'computer_lab' || MATH_ROOMS.some((r) => r.id === worldParam))) {
+  if (worldParam === 'computer_lab') {
+    const lv = urlParams.get('level');
+    if (lv && /^[1-5]$/.test(lv)) appState.pc.level = `level${lv}`;
+    if (urlParams.get('ihs') === '1') { appState.pc.ihsRemoved = true; computerScene.setIhsRemoved(true); }
+    if (urlParams.get('thermal') === '1') { appState.pc.thermalMode = true; computerScene.setThermalMode(true); }
+    const tr = urlParams.get('trace');
+    if (tr !== null && /^[0-7]$/.test(tr)) {
+      computerScene.setTraceStep(Number(tr));
+      appState.pc.traceStep = computerScene.traceStep;
+      appState.pc.selectedId = computerScene.selectedId;
+    }
+  }
+  setWorld(worldParam);
+}
+
 let lastTime = performance.now();
 let playAccum = 0;
 let avatarAccum = 0;
 
 renderer.setAnimationLoop((now) => {
-  const dt = Math.min(0.05, (now - lastTime) / 1000);
+  const dt = Math.max(0, Math.min(0.05, (now - lastTime) / 1000));
   lastTime = now;
+
+  // Desktop Free-Flight inside Math Spaces & Computer Lab
+  if (!renderer.xr.isPresenting && appState.world !== 'grid' && keysHeld.size > 0) {
+    const speed = (keysHeld.has('shift') ? 22 : 11) * dt;
+    const fwd = new THREE.Vector3();
+    camera.getWorldDirection(fwd);
+    fwd.normalize();
+    const right = new THREE.Vector3().crossVectors(fwd, THREE.Object3D.DEFAULT_UP).normalize();
+    const move = new THREE.Vector3();
+    if (keysHeld.has('w') || keysHeld.has('arrowup')) move.addScaledVector(fwd, speed);
+    if (keysHeld.has('s') || keysHeld.has('arrowdown')) move.addScaledVector(fwd, -speed);
+    if (keysHeld.has('d') || keysHeld.has('arrowright')) move.addScaledVector(right, speed);
+    if (keysHeld.has('a') || keysHeld.has('arrowleft')) move.addScaledVector(right, -speed);
+    if (keysHeld.has('e')) move.y += speed;
+    if (keysHeld.has('q')) move.y -= speed;
+    if (move.lengthSq() > 0) {
+      camera.position.add(move);
+      orbit.target.add(move);
+    }
+  }
 
   if (!renderer.xr.isPresenting) orbit.update();
   const isVr = renderer.xr.isPresenting;
   vrControls.tick(dt);
   gridScene.tick(dt);
   meterNodes.tick(dt, camera, isVr);
+  mathSpaces.tick(dt, camera, orbit, isVr, appState.lang);
+  computerScene.tick(dt, camera, orbit, isVr, appState.lang, (nextStep) => {
+    appState.pc.traceStep = nextStep;
+    appState.pc.selectedId = computerScene.selectedId;
+    if (appState.pc.followTrace) {
+      const st = TRACE_STEPS[nextStep];
+      if (st?.level) {
+        appState.pc.level = st.level;
+        computerScene.setLevel(st.level, camera, orbit, cameraRig, isVr);
+      }
+    }
+    refreshUi();
+  });
 
   if (appState.playing && !appState.paused && appState.state) {
     playAccum += dt;
@@ -487,11 +738,7 @@ renderer.setAnimationLoop((now) => {
     }
   }
 
-  if (appState.ultraGfx && !renderer.xr.isPresenting) {
-    composer.render();
-  } else {
-    renderer.render(scene, camera);
-  }
+  renderer.render(scene, camera);
   if (!renderer.xr.isPresenting) {
     labelRenderer.render(scene, camera);
   }

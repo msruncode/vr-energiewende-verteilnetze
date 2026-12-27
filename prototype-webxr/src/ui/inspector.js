@@ -1,4 +1,5 @@
 import { t } from '../i18n.js';
+import { MATH_ROOMS } from '../scene/mathSpaces.js';
 
 function renderHouse24hSvg(series, currentHour) {
   if (!series || series.length === 0) return '';
@@ -32,7 +33,7 @@ function renderHouse24hSvg(series, currentHour) {
 /**
  * Context-sensitive inspector panel for buildings (H1–H6), substation, cables and public charger.
  */
-export function renderInspector(container, { state, sim, selected, lang, onPatch }) {
+export function renderInspector(container, { state, sim, selected, lang, onPatch, onEnterWorld }) {
   container.innerHTML = '';
   const title = document.createElement('h2');
   title.className = 'section-title';
@@ -107,6 +108,18 @@ export function renderInspector(container, { state, sim, selected, lang, onPatch
       const wrap = document.createElement('div');
       wrap.innerHTML = renderHouse24hSvg(hSeries, state.hour ?? 18);
       container.appendChild(wrap);
+    }
+
+    const mathRoom = MATH_ROOMS.find((r) => r.houseId === h.id);
+    if (mathRoom && onEnterWorld) {
+      const portalBtn = document.createElement('button');
+      portalBtn.type = 'button';
+      portalBtn.className = 'btn portal-btn';
+      portalBtn.style.marginTop = '6px';
+      portalBtn.style.borderColor = mathRoom.color;
+      portalBtn.innerHTML = `🌀 ${lang === 'en' ? `Enter Math Space: ${mathRoom.shortEn}` : `Mathe-Raum betreten: ${mathRoom.shortDe}`}`;
+      portalBtn.addEventListener('click', () => onEnterWorld(mathRoom.id));
+      container.appendChild(portalBtn);
     }
   } else if (selected.targetType === 'trafo') {
     const tr = state.trafo;

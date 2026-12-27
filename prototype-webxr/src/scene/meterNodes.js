@@ -24,7 +24,9 @@ export class MeterNodes {
     this.group = new THREE.Group();
     scene.add(this.group);
     this.nodes = new Map();
+    this.group.visible = true;
     this.cssVisible = true;
+    this.worldVisible = true;
 
     const poleMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.75, roughness: 0.28 });
 
@@ -96,10 +98,22 @@ export class MeterNodes {
     }
   }
 
+  setVisible(flag) {
+    this.worldVisible = Boolean(flag);
+    this.group.visible = this.worldVisible;
+    for (const entry of this.nodes.values()) {
+      const show = this.worldVisible && this.cssVisible;
+      entry.cssLabel.visible = show;
+      entry.el.style.display = show ? '' : 'none';
+    }
+  }
+
   setLabelsVisible(flag) {
     this.cssVisible = Boolean(flag);
     for (const entry of this.nodes.values()) {
-      entry.cssLabel.visible = this.cssVisible;
+      const show = this.worldVisible && this.cssVisible;
+      entry.cssLabel.visible = show;
+      entry.el.style.display = show ? '' : 'none';
     }
   }
 
@@ -185,9 +199,12 @@ export class MeterNodes {
   }
 
   tick(dt, camera, isPresentingVr = false) {
+    if (!this.worldVisible) return;
     for (const entry of this.nodes.values()) {
       entry.vrBoard.visible = isPresentingVr;
-      entry.cssLabel.visible = !isPresentingVr && this.cssVisible;
+      const showCss = this.worldVisible && !isPresentingVr && this.cssVisible;
+      entry.cssLabel.visible = showCss;
+      entry.el.style.display = showCss ? '' : 'none';
 
       if (isPresentingVr && camera) {
         const camPos = new THREE.Vector3();

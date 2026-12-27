@@ -7,13 +7,15 @@ import * as THREE from 'three';
  * - Grip button to summon VR panel or teleport on walkable surfaces
  */
 export class VrControls {
-  constructor({ renderer, scene, camera, cameraRig, gridScene, vrPanel, onSelectObject }) {
+  constructor({ renderer, scene, camera, cameraRig, gridScene, vrPanel, onSelectObject, getInteractables, isFlyMode }) {
     this.renderer = renderer;
     this.camera = camera;
     this.cameraRig = cameraRig;
     this.gridScene = gridScene;
     this.vrPanel = vrPanel;
     this.onSelectObject = onSelectObject;
+    this.getInteractables = getInteractables || (() => this.gridScene.interactables);
+    this.isFlyMode = isFlyMode || (() => false);
     this.raycaster = new THREE.Raycaster();
     this.tempMatrix = new THREE.Matrix4();
     this.snapCooldown = 0;
@@ -62,8 +64,8 @@ export class VrControls {
         if (this.vrPanel.handleUvClick(hits[0].uv)) return;
       }
     }
-    // 2. Grid 3D interactables (buildings, trafo, cables, public charger)
-    const objHits = this.raycaster.intersectObjects(this.gridScene.interactables, false);
+    // 2. Active world 3D interactables (buildings, portals, PC components, etc.)
+    const objHits = this.raycaster.intersectObjects(this.getInteractables(), false);
     if (objHits.length > 0) {
       const ud = objHits[0].object.userData;
       if (ud?.targetType && ud?.targetId) {
@@ -71,11 +73,13 @@ export class VrControls {
         return;
       }
     }
-    // 3. Teleport if hitting ground far enough
-    const groundHits = this.raycaster.intersectObjects(this.gridScene.teleportMeshes, false);
-    if (groundHits.length > 0) {
-      const pt = groundHits[0].point;
-      this.cameraRig.position.set(pt.x, Math.max(0, pt.y), pt.z);
+    // 3. Teleport on street ground when not flying in a math/PC room
+    if (!this.isFlyMode()) {
+      const groundHits = this.raycaster.intersectObjects(this.gridScene.teleportMeshes, false);
+      if (groundHits.length > 0) {
+        const pt = groundHits[0].point;
+        this.cameraRig.position.set(pt.x, Math.max(0, pt.y), pt.z);
+      }
     }
   }
 
@@ -96,18 +100,23 @@ export class VrControls {
         const axX = gp.axes[2];
         const axY = gp.axes[3];
         if (src.handedness === 'left') {
-          // Smooth locomotion along HMD forward vector
+          // Smooth locomotion: full 3D free-flight in Math Spaces & Computer Lab!
           if (Math.abs(axX) > 0.16 || Math.abs(axY) > 0.16) {
+            const fly = this.isFlyMode();
             const fwd = new THREE.Vector3();
             this.camera.getWorldDirection(fwd);
-            fwd.y = 0;
-            fwd.normalize();
+            if (!fly) fwd.y = 0;
+            if (fwd.lengthSq() > 0.0001) fwd.normalize();
             const right = new THREE.Vector3().crossVectors(fwd, THREE.Object3D.DEFAULT_UP).normalize();
-            const speed = 5.5 * dt;
+            const speed = (fly ? 8.5 : 5.5) * dt;
             this.cameraRig.position.addScaledVector(fwd, -axY * speed);
             this.cameraRig.position.addScaledVector(right, axX * speed);
           }
         } else if (src.handedness === 'right') {
+          // Right stick Y: vertical flight altitude adjustment in fly mode
+          if (this.isFlyMode() && Math.abs(axY) > 0.18) {
+            this.cameraRig.position.y -= axY * 6.5 * dt;
+          }
           // Snap turn (30 deg)
           if (Math.abs(axX) > 0.72 && this.snapCooldown <= 0) {
             this.cameraRig.rotation.y -= Math.sign(axX) * (Math.PI / 6);
@@ -118,11 +127,12 @@ export class VrControls {
     }
 
     // Update laser dot preview
+    const activeInteractables = this.getInteractables();
     for (const c of this.controllers) {
       this._buildRay(c);
       const targets = this.vrPanel.visible
-        ? [this.vrPanel.mesh, ...this.gridScene.interactables]
-        : this.gridScene.interactables;
+        ? [this.vrPanel.mesh, ...activeInteractables]
+        : activeInteractables;
       const hits = this.raycaster.intersectObjects(targets, false);
       const dot = c.userData.hitDot;
       if (hits.length > 0) {
