@@ -1,6 +1,7 @@
 import './style.css';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { GridWebSocketClient } from './wsClient.js';
 import { GridScene } from './scene/gridScene.js';
 import { MeterNodes } from './scene/meterNodes.js';
@@ -10,11 +11,18 @@ import { DesktopHud } from './ui/desktopHud.js';
 import { ModalManager } from './ui/modals.js';
 
 const VIEW_PRESETS = {
-  overview: { rigPos: [0, 0, 0], camPos: [0, 29, 34], target: [-1, 0, -1] },
-  street: { rigPos: [0, 0, 0], camPos: [-12, 2.6, 2.2], target: [8, 2.0, -3.0] },
-  trafo: { rigPos: [-25, 0, -4.0], camPos: [-25, 1.7, -3.8], target: [-25.5, 1.35, -6.2] },
-  house1: { rigPos: [-16, 0, -6.4], camPos: [-16, 1.7, -6.4], target: [-16, 1.4, -10.5] },
+  overview: { rigPos: [0, 0, 0], camPos: [4, 24, 38], target: [-2, 1.5, -1] },
+  street: { rigPos: [0, 0, 0], camPos: [-11.5, 2.35, 3.0], target: [6.5, 2.5, -5.0] },
+  trafo: { rigPos: [-25, 0, -4.0], camPos: [-25, 1.75, -3.5], target: [-25.3, 1.4, -6.5] },
+  house1: { rigPos: [-16.2, 0, -6.6], camPos: [-16.2, 1.75, -6.6], target: [-16.2, 1.5, -10.8] },
 };
+
+const urlParams = new URLSearchParams(window.location.search);
+const noConsentParam = urlParams.get('noconsent') === '1';
+const hideHudParam = urlParams.get('hidehud') === '1';
+if (hideHudParam) {
+  document.body.classList.add('xr-active');
+}
 
 const appState = {
   lang: 'de',
@@ -40,10 +48,16 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.06;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.xr.enabled = true;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x0b1220);
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.45;
 
 const cameraRig = new THREE.Group();
 scene.add(cameraRig);
@@ -266,6 +280,8 @@ if (navigator.xr) {
   }).catch(() => {});
 }
 
+let appliedUrlParams = false;
+
 wsClient = new GridWebSocketClient({
   onStatus: (st) => {
     appState.status = st;
@@ -280,7 +296,33 @@ wsClient = new GridWebSocketClient({
     appState.participantsCount = (msg.participants || []).length || 1;
     gridScene.applySnapshot(msg.state, msg.simulation);
     meterNodes.applySnapshot(msg.simulation, appState.lang);
-    if (msg.last_change && msg.reason === 'state_patch') {
+
+    // Apply optional demo/screenshot query parameters once after initial snapshot
+    if (!appliedUrlParams && msg.reason === 'init_scenario') {
+      appliedUrlParams = true;
+      const vParam = urlParams.get('view');
+      if (vParam && VIEW_PRESETS[vParam]) setView(vParam);
+      if (urlParams.get('radar') === '1' && !appState.radarEnabled) toggleRadar();
+      const dayP = urlParams.get('day');
+      const hourP = urlParams.get('hour');
+      if (dayP || hourP !== null) {
+        wsClient.sendTimeControl({
+          dayType: dayP || msg.state.day_type,
+          hour: hourP !== null ? Number(hourP) : msg.state.hour,
+        });
+      }
+      if (urlParams.get('ev1') === '1') {
+        wsClient.sendPatch('house', 'house_1', { vehicle_type: 'ev' });
+      }
+      if (urlParams.get('cable240') === '1') {
+        wsClient.sendPatch('line', 'line_1', { cable_type: 'NAYY_4x240' });
+      }
+      if (hideHudParam) {
+        gridScene.setSelected(null, null);
+      }
+    }
+
+    if (msg.last_change && msg.reason === 'state_patch' && !hideHudParam) {
       const text = appState.lang === 'en' ? msg.last_change.summary_en : msg.last_change.summary_de;
       hud.showToast(`${msg.last_change.user_id}: ${text}`);
     }
@@ -334,10 +376,14 @@ window.addEventListener('resize', () => {
 });
 
 // Initial render + connect + GDPR consent modal
-gridScene.setSelected('house', 'house_1');
+if (!hideHudParam) {
+  gridScene.setSelected('house', 'house_1');
+}
 refreshUi();
 wsClient.connect({ sessionId: 'DEMO-01', mode: 'multi', role: 'student', lang: 'de' });
-modals.openConsent('de');
+if (!noConsentParam) {
+  modals.openConsent('de');
+}
 
 // Animation loop (works smoothly in both Desktop and Quest 3 XR)
 let lastTime = performance.now();

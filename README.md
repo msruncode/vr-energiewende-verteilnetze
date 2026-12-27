@@ -11,6 +11,18 @@
 
 ---
 
+## Visual Showcase
+
+| Architektur-Straßenzug (1:1-Perspektive, Sommer) | Bodenradar / X-Ray-Modus (Winter 18:00, `L1` Überlast 111 %) |
+| :---: | :---: |
+| ![Straßenansicht mit 6 detaillierten deutschen Gebäudetypen](docs/media/showcase_street_architecture.png) | ![Bodenradar mit transparentem Straßenaufbau und roter Warnung auf L1](docs/media/showcase_ground_radar.png) |
+
+![Überblick aller 6 architektonischen Gebäudetypen im Verteilnetz](docs/media/showcase_neighborhood.png)
+
+*Live in Echtzeit gerendert mit prozeduralen PBR-Texturen (Klinker, Mineralputz, Dachziegel, Holzlamellen, Solarzellen, Asphalt, Verbundpflaster), ACES-Filmic-Tonemapping, `RoomEnvironment`-Reflexionen und dynamischem Himmel-/Tag-Nacht-Wechsel – optimiert für Desktop & Meta Quest 3 (WebXR).*
+
+---
+
 ## Feature-Highlights
 
 | Bereich | Funktionsumfang |
