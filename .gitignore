@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+prototype-webxr/dist/
+prototype-webxr/.vite/
+
+# Python
+backend/__pycache__/
+**/__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+
+# Local TLS certificates for Quest 3 LAN testing
+certs/
+*.pem
+*.key
+*.crt
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
