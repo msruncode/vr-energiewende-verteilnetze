@@ -1,0 +1,380 @@
+import './style.css';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { GridWebSocketClient } from './wsClient.js';
+import { GridScene } from './scene/gridScene.js';
+import { MeterNodes } from './scene/meterNodes.js';
+import { VrWorldPanel } from './scene/vrWorldPanel.js';
+import { VrControls } from './scene/vrControls.js';
+import { DesktopHud } from './ui/desktopHud.js';
+import { ModalManager } from './ui/modals.js';
+
+const VIEW_PRESETS = {
+  overview: { rigPos: [0, 0, 0], camPos: [0, 29, 34], target: [-1, 0, -1] },
+  street: { rigPos: [0, 0, 0], camPos: [-12, 2.6, 2.2], target: [8, 2.0, -3.0] },
+  trafo: { rigPos: [-25, 0, -4.0], camPos: [-25, 1.7, -3.8], target: [-25.5, 1.35, -6.2] },
+  house1: { rigPos: [-16, 0, -6.4], camPos: [-16, 1.7, -6.4], target: [-16, 1.4, -10.5] },
+};
+
+const appState = {
+  lang: 'de',
+  status: 'connecting',
+  sessionId: 'DEMO-01',
+  userId: null,
+  mode: 'multi',
+  role: 'student',
+  participantsCount: 1,
+  state: null,
+  sim: null,
+  view: 'overview',
+  radarEnabled: false,
+  selected: { targetType: 'house', targetId: 'house_1' },
+  playing: false,
+  paused: false,
+};
+
+// Renderer + Scene + CameraRig (moving cameraRig cleanly works in both Desktop & Quest 3 VR)
+const canvas = document.getElementById('scene-canvas');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.xr.enabled = true;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b1220);
+
+const cameraRig = new THREE.Group();
+scene.add(cameraRig);
+const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 220);
+camera.position.set(...VIEW_PRESETS.overview.camPos);
+cameraRig.add(camera);
+
+const orbit = new OrbitControls(camera, renderer.domElement);
+orbit.enableDamping = true;
+orbit.dampingFactor = 0.08;
+orbit.maxPolarAngle = Math.PI * 0.49;
+orbit.minDistance = 2.0;
+orbit.maxDistance = 75;
+orbit.target.set(...VIEW_PRESETS.overview.target);
+orbit.update();
+
+const gridScene = new GridScene(scene);
+const meterNodes = new MeterNodes(scene);
+
+let wsClient;
+let hud;
+let modals;
+let vrPanel;
+let currentXrSession = null;
+
+function refreshUi() {
+  hud.render(appState);
+  vrPanel.update({
+    state: appState.state,
+    sim: appState.sim,
+    lang: appState.lang,
+    selected: appState.selected,
+    radarEnabled: appState.radarEnabled,
+    playing: appState.playing,
+  });
+}
+
+function setView(presetName) {
+  const preset = VIEW_PRESETS[presetName] || VIEW_PRESETS.overview;
+  appState.view = presetName;
+  if (renderer.xr.isPresenting) {
+    if (presetName === 'overview') {
+      cameraRig.position.set(0, 14, 24);
+      cameraRig.rotation.set(0, 0, 0);
+    } else if (presetName === 'street') {
+      cameraRig.position.set(-10, 0, 2.2);
+      cameraRig.rotation.set(0, -Math.PI / 2, 0);
+    } else if (presetName === 'trafo') {
+      cameraRig.position.set(-25, 0, -4.0);
+      cameraRig.rotation.set(0, 0, 0);
+    } else if (presetName === 'house1') {
+      cameraRig.position.set(-16, 0, -6.5);
+      cameraRig.rotation.set(0, 0, 0);
+    }
+    vrPanel.placeInFrontOf(camera, 2.5);
+  } else {
+    cameraRig.position.set(0, 0, 0);
+    cameraRig.rotation.set(0, 0, 0);
+    camera.position.set(...preset.camPos);
+    orbit.target.set(...preset.target);
+    orbit.update();
+  }
+  refreshUi();
+}
+
+function toggleRadar() {
+  appState.radarEnabled = !appState.radarEnabled;
+  gridScene.setRadarMode(appState.radarEnabled);
+  if (appState.state && appState.sim) {
+    gridScene.applySnapshot(appState.state, appState.sim);
+  }
+  refreshUi();
+}
+
+function openExport(kind) {
+  const sid = encodeURIComponent(appState.sessionId);
+  const url = `/api/export/${kind}?session_id=${sid}&lang=${appState.lang}`;
+  window.open(url, '_blank', 'noopener');
+}
+
+function selectObject(targetType, targetId) {
+  appState.selected = { targetType, targetId };
+  gridScene.setSelected(targetType, targetId);
+  if (renderer.xr.isPresenting) {
+    vrPanel.tab = 'object';
+    vrPanel.setVisible(true, camera);
+  }
+  refreshUi();
+}
+
+vrPanel = new VrWorldPanel(scene, {
+  onToggleRadar: toggleRadar,
+  onSetView: setView,
+  onPatch: (type, id, changes) => wsClient.sendPatch(type, id, changes),
+  onTime: (hour, dayType) => wsClient.sendTimeControl({ hour, dayType }),
+  onTogglePlay: () => {
+    appState.playing = !appState.playing;
+    refreshUi();
+  },
+  onToggleLang: () => {
+    appState.lang = appState.lang === 'de' ? 'en' : 'de';
+    if (appState.sim) meterNodes.applySnapshot(appState.sim, appState.lang);
+    refreshUi();
+  },
+  onPause: () => {
+    appState.paused = true;
+    appState.playing = false;
+    wsClient.sendPrivacyPause(true);
+    modals.openPause(appState.lang);
+  },
+  onReset: () => wsClient.resetScenario(),
+  onExport: openExport,
+});
+
+const vrControls = new VrControls({
+  renderer,
+  scene,
+  camera,
+  cameraRig,
+  gridScene,
+  vrPanel,
+  onSelectObject: selectObject,
+});
+
+async function enterVr() {
+  if (!navigator.xr) {
+    hud.showToast(
+      appState.lang === 'en'
+        ? 'WebXR not available. Open the HTTPS URL in Meta Quest Browser on Quest 3.'
+        : 'WebXR nicht verfügbar. Öffne die HTTPS-URL im Meta Quest Browser auf der Quest 3.',
+      true
+    );
+    return;
+  }
+  try {
+    if (currentXrSession) {
+      await currentXrSession.end();
+      return;
+    }
+    const supported = await navigator.xr.isSessionSupported('immersive-vr');
+    if (!supported) {
+      hud.showToast('immersive-vr wird auf diesem Gerät nicht unterstützt.', true);
+      return;
+    }
+    const session = await navigator.xr.requestSession('immersive-vr', {
+      optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking'],
+    });
+    currentXrSession = session;
+    session.addEventListener('end', () => {
+      currentXrSession = null;
+      document.body.classList.remove('xr-active');
+      vrPanel.setVisible(false);
+      setView('overview');
+    });
+    await renderer.xr.setSession(session);
+    document.body.classList.add('xr-active');
+    cameraRig.position.set(-10, 0, 2.2);
+    cameraRig.rotation.set(0, -Math.PI / 2, 0);
+    vrPanel.setVisible(true, camera);
+  } catch (err) {
+    hud.showToast(`VR-Start fehlgeschlagen: ${err.message}`, true);
+  }
+}
+
+modals = new ModalManager({
+  onResume: () => {
+    appState.paused = false;
+    wsClient.sendPrivacyPause(false);
+    hud.showToast(appState.lang === 'en' ? 'Session resumed' : 'Sitzung fortgesetzt');
+  },
+  onJoinSession: (sid) => {
+    appState.sessionId = sid;
+    wsClient.switchSession(sid, 'multi', appState.role);
+  },
+});
+
+hud = new DesktopHud({
+  onSetView: setView,
+  onToggleRadar: toggleRadar,
+  onPatch: (type, id, changes) => wsClient.sendPatch(type, id, changes),
+  onTime: (hour, dayType) => wsClient.sendTimeControl({ hour, dayType }),
+  onTogglePlay: () => {
+    appState.playing = !appState.playing;
+    refreshUi();
+  },
+  onToggleLang: () => {
+    appState.lang = appState.lang === 'de' ? 'en' : 'de';
+    if (appState.sim) meterNodes.applySnapshot(appState.sim, appState.lang);
+    refreshUi();
+  },
+  onModeChange: (newMode) => {
+    appState.mode = newMode;
+    const sid = newMode === 'single' ? `SOLO-${Math.random().toString(16).slice(2, 6).toUpperCase()}` : 'DEMO-01';
+    appState.sessionId = sid;
+    wsClient.switchSession(sid, newMode, appState.role);
+  },
+  onRoleChange: (newRole) => {
+    appState.role = newRole;
+    wsClient.switchSession(appState.sessionId, appState.mode, newRole);
+    if (newRole === 'lecturer') wsClient.requestSessionsList();
+  },
+  onOpenSessions: () => wsClient.requestSessionsList(),
+  onOpenTutorial: () => modals.openTutorial(appState.lang, 0),
+  onPause: () => {
+    appState.paused = true;
+    appState.playing = false;
+    wsClient.sendPrivacyPause(true);
+    modals.openPause(appState.lang);
+  },
+  onEnterVr: enterVr,
+  onReset: () => wsClient.resetScenario(),
+  onExport: openExport,
+});
+
+// Check WebXR capability once
+if (navigator.xr) {
+  navigator.xr.isSessionSupported('immersive-vr').then((ok) => {
+    hud.setVrSupported(ok);
+    refreshUi();
+  }).catch(() => {});
+}
+
+wsClient = new GridWebSocketClient({
+  onStatus: (st) => {
+    appState.status = st;
+    refreshUi();
+  },
+  onSnapshot: (msg) => {
+    appState.sessionId = msg.session_id;
+    appState.userId = msg.user_id;
+    appState.mode = msg.mode || appState.mode;
+    appState.state = msg.state;
+    appState.sim = msg.simulation;
+    appState.participantsCount = (msg.participants || []).length || 1;
+    gridScene.applySnapshot(msg.state, msg.simulation);
+    meterNodes.applySnapshot(msg.simulation, appState.lang);
+    if (msg.last_change && msg.reason === 'state_patch') {
+      const text = appState.lang === 'en' ? msg.last_change.summary_en : msg.last_change.summary_de;
+      hud.showToast(`${msg.last_change.user_id}: ${text}`);
+    }
+    refreshUi();
+  },
+  onAvatars: (avatars) => {
+    gridScene.updateAvatars(avatars, appState.userId);
+  },
+  onSessionsList: (sessions) => {
+    modals.openSessions(sessions, appState.lang);
+  },
+  onError: (err) => {
+    hud.showToast(appState.lang === 'en' ? err.message_en : err.message_de, true);
+  },
+});
+
+// Desktop mouse raycast click selection
+const desktopRay = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+let downPos = { x: 0, y: 0 };
+canvas.addEventListener('pointerdown', (e) => {
+  downPos = { x: e.clientX, y: e.clientY };
+});
+canvas.addEventListener('pointerup', (e) => {
+  if (Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 6) return;
+  if (renderer.xr.isPresenting) return;
+  pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+  pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
+  desktopRay.setFromCamera(pointer, camera);
+  const hits = desktopRay.intersectObjects(gridScene.interactables, false);
+  if (hits.length > 0) {
+    const ud = hits[0].object.userData;
+    if (ud?.targetType && ud?.targetId) selectObject(ud.targetType, ud.targetId);
+  }
+});
+
+// Keyboard shortcuts for quick demo evaluation
+window.addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  if (e.key.toLowerCase() === 'r') toggleRadar();
+  if (e.key === '1') setView('overview');
+  if (e.key === '2') setView('street');
+  if (e.key === '3') setView('trafo');
+  if (e.key === '4') setView('house1');
+});
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// Initial render + connect + GDPR consent modal
+gridScene.setSelected('house', 'house_1');
+refreshUi();
+wsClient.connect({ sessionId: 'DEMO-01', mode: 'multi', role: 'student', lang: 'de' });
+modals.openConsent('de');
+
+// Animation loop (works smoothly in both Desktop and Quest 3 XR)
+let lastTime = performance.now();
+let playAccum = 0;
+let avatarAccum = 0;
+
+renderer.setAnimationLoop((now) => {
+  const dt = Math.min(0.05, (now - lastTime) / 1000);
+  lastTime = now;
+
+  if (!renderer.xr.isPresenting) orbit.update();
+  vrControls.tick(dt);
+  gridScene.tick(dt);
+  meterNodes.tick(dt, camera);
+
+  // Automatic 24h time-lapse stepping
+  if (appState.playing && !appState.paused && appState.state) {
+    playAccum += dt;
+    if (playAccum >= 0.85) {
+      playAccum = 0;
+      const nextHour = (appState.state.hour + 1) % 24;
+      wsClient.sendTimeControl({ hour: nextHour, dayType: appState.state.day_type });
+    }
+  }
+
+  // Throttled RAM-only multiplayer avatar pose update (10 Hz max, stopped in pause)
+  if (!appState.paused && appState.mode === 'multi' && wsClient.connected) {
+    avatarAccum += dt;
+    if (avatarAccum >= 0.25) {
+      avatarAccum = 0;
+      const wp = new THREE.Vector3();
+      const wd = new THREE.Vector3();
+      camera.getWorldPosition(wp);
+      camera.getWorldDirection(wd);
+      wsClient.sendAvatarPose([wp.x, wp.y, wp.z], Math.atan2(wd.x, wd.z), appState.view);
+    }
+  }
+
+  renderer.render(scene, camera);
+});

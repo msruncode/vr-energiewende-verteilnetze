@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <title>VR-Energiewende Verteilnetze · 3D & WebXR Simulator</title>
+  </head>
+  <body>
+    <canvas id="scene-canvas"></canvas>
+
+    <!-- Desktop HUD (automatically hidden inside Meta Quest 3 immersive-vr session) -->
+    <div id="hud-root">
+      <header class="topbar" id="topbar"></header>
+
+      <aside class="side-panel left-panel" id="left-panel"></aside>
+      <aside class="side-panel right-panel" id="right-panel"></aside>
+
+      <footer class="timeline-bar" id="timeline-bar"></footer>
+
+      <div id="toast-area" aria-live="polite"></div>
+    </div>
+
+    <!-- Native accessible modal dialogs (no role="dialog" / aria-modal) -->
+    <dialog id="consent-dialog" aria-labelledby="consent-title" closedby="none">
+      <div class="modal-card" id="consent-content"></div>
+    </dialog>
+
+    <dialog id="pause-dialog" aria-labelledby="pause-title" closedby="none">
+      <div class="modal-card" id="pause-content"></div>
+    </dialog>
+
+    <dialog id="tutorial-dialog" aria-labelledby="tutorial-title" closedby="any">
+      <div class="modal-card tutorial-card" id="tutorial-content"></div>
+    </dialog>
+
+    <dialog id="sessions-dialog" aria-labelledby="sessions-title" closedby="any">
+      <div class="modal-card sessions-card" id="sessions-content"></div>
+    </dialog>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
